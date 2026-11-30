@@ -6,7 +6,9 @@
 ``session.model`` once the conversation is under way, which can be before the first
 session update lands, so the model only ever travels in the URL. It rejects
 ``session.audio.output.voice`` the same way, and Pipecat repeats the whole session
-after seeding the conversation, so the voice goes in the first update only. It sends
+after seeding the conversation, so the voice goes in the first update only. Caller
+audio counts as the conversation starting, so none is forwarded until that first
+update has gone out. It sends
 ``response.done`` without a usage block, sends the ``output_audio_buffer`` events
 OpenAI keeps for WebRTC over the websocket, and drops the socket after a protocol
 error instead of closing it."""
@@ -15,6 +17,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from pipecat.frames.frames import InputAudioRawFrame
 from pipecat.services.openai.realtime import events
 from pipecat.services.openai.realtime.llm import OpenAIRealtimeLLMService
 from websockets.asyncio.client import connect as websocket_connect
@@ -55,6 +58,11 @@ class ElevenRealtimeLLMService(OpenAIRealtimeLLMService):
             self._voice_sent = True
             event = event.model_copy(update={"session": session})
         await super().send_client_event(event)
+
+    async def _send_user_audio(self, frame: InputAudioRawFrame) -> None:
+        if not self._voice_sent:
+            return
+        await super()._send_user_audio(frame)
 
     async def _handle_evt_response_done(self, evt: events.ResponseDone) -> None:
         if evt.response.usage is None:

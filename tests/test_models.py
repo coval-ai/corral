@@ -339,6 +339,25 @@ async def test_eleven_sends_the_voice_in_the_first_session_update_only() -> None
     assert voices == ["brian", None, None]
 
 
+async def test_eleven_holds_caller_audio_until_the_first_session_update_is_sent() -> None:
+    from pipecat.frames.frames import InputAudioRawFrame
+    from pipecat.services.openai.realtime import events
+
+    agent = load_native_agent("default", "elevenlabs/eleven_realtime_v1_mini")
+    eleven = models.resolve(agent.stack, "x", Settings(_env_file=None, **KEYS))
+    assert isinstance(eleven, models.NativeService)
+    service = cast(Any, eleven.model)
+    frame = InputAudioRawFrame(audio=b"\x01\x00" * 240, sample_rate=24000, num_channels=1)
+    sent: list[dict[str, Any]] = []
+    with patch.object(service, "_ws_send", AsyncMock(side_effect=sent.append)):
+        await service._send_user_audio(frame)
+        assert sent == []
+        session = events.SessionProperties()
+        await service.send_client_event(events.SessionUpdateEvent(session=session))
+        await service._send_user_audio(frame)
+    assert [message["type"] for message in sent] == ["session.update", "input_audio_buffer.append"]
+
+
 async def test_eleven_response_done_without_usage_still_ends_the_turn() -> None:
     from pipecat.services.openai.realtime import events
 
