@@ -27,7 +27,6 @@ jobs:
           - {"scenario": "id_roulette (repo)", "stack": "openai/gpt-live-1", "size": "sample 1", "personas": "all", "collected_in": ""}
           - {"scenario": "id_roulette (repo)", "stack": "google/gemini-3.8-live", "size": "sample 1", "personas": "all", "collected_in": ""}
           - {"scenario": "id_roulette (repo)", "stack": "google/gemini-3.8-live-extended-thinking", "size": "sample 1", "personas": "all", "collected_in": ""}
-          - {"scenario": "id_roulette (repo)", "stack": "google/gemini-3.1-flash-live-preview", "size": "sample 1", "personas": "all", "collected_in": ""}
           - {"scenario": "id_roulette (repo)", "stack": "xai/grok-voice-3.0", "size": "sample 1", "personas": "all", "collected_in": ""}
           - {"scenario": "id_roulette (repo)", "stack": "elevenlabs/eleven_realtime_v1_mini", "size": "sample 1", "personas": "all", "collected_in": ""}
           - {"scenario": "id_roulette (repo)", "stack": "elevenlabs/eleven_realtime_v1_max", "size": "sample 1", "personas": "all", "collected_in": ""}
@@ -39,7 +38,6 @@ jobs:
           - {"scenario": "workflow-bank.v1", "stack": "openai/gpt-live-1", "size": "full", "personas": "all", "collected_in": "workflow-bank.v1"}
           - {"scenario": "workflow-bank.v1", "stack": "google/gemini-3.8-live", "size": "full", "personas": "all", "collected_in": "workflow-bank.v1"}
           - {"scenario": "workflow-bank.v1", "stack": "google/gemini-3.8-live-extended-thinking", "size": "full", "personas": "all", "collected_in": "workflow-bank.v1"}
-          - {"scenario": "workflow-bank.v1", "stack": "google/gemini-3.1-flash-live-preview", "size": "full", "personas": "all", "collected_in": "workflow-bank.v1"}
           - {"scenario": "workflow-bank.v1", "stack": "xai/grok-voice-3.0", "size": "full", "personas": "all", "collected_in": "workflow-bank.v1"}
           - {"scenario": "workflow-bank.v1", "stack": "elevenlabs/eleven_realtime_v1_mini", "size": "full", "personas": "all", "collected_in": "workflow-bank.v1"}
           - {"scenario": "workflow-bank.v1", "stack": "elevenlabs/eleven_realtime_v1_max", "size": "full", "personas": "all", "collected_in": "workflow-bank.v1"}
@@ -48,7 +46,6 @@ jobs:
           - {"scenario": "interruption-backchannel.v1", "stack": "openai/gpt-live-1", "size": "sample 1", "personas": "default", "collected_in": "workflow-bank.v1"}
           - {"scenario": "interruption-backchannel.v1", "stack": "google/gemini-3.8-live", "size": "sample 1", "personas": "default", "collected_in": "workflow-bank.v1"}
           - {"scenario": "interruption-backchannel.v1", "stack": "google/gemini-3.8-live-extended-thinking", "size": "sample 1", "personas": "default", "collected_in": "workflow-bank.v1"}
-          - {"scenario": "interruption-backchannel.v1", "stack": "google/gemini-3.1-flash-live-preview", "size": "sample 1", "personas": "default", "collected_in": "workflow-bank.v1"}
           - {"scenario": "interruption-backchannel.v1", "stack": "xai/grok-voice-3.0", "size": "sample 1", "personas": "default", "collected_in": "workflow-bank.v1"}
           - {"scenario": "interruption-backchannel.v1", "stack": "elevenlabs/eleven_realtime_v1_mini", "size": "sample 1", "personas": "default", "collected_in": "workflow-bank.v1"}
           - {"scenario": "interruption-backchannel.v1", "stack": "elevenlabs/eleven_realtime_v1_max", "size": "sample 1", "personas": "default", "collected_in": "workflow-bank.v1"}
@@ -57,7 +54,6 @@ jobs:
           - {"scenario": "interruption-yield.v1", "stack": "openai/gpt-live-1", "size": "sample 1", "personas": "default", "collected_in": "workflow-bank.v1"}
           - {"scenario": "interruption-yield.v1", "stack": "google/gemini-3.8-live", "size": "sample 1", "personas": "default", "collected_in": "workflow-bank.v1"}
           - {"scenario": "interruption-yield.v1", "stack": "google/gemini-3.8-live-extended-thinking", "size": "sample 1", "personas": "default", "collected_in": "workflow-bank.v1"}
-          - {"scenario": "interruption-yield.v1", "stack": "google/gemini-3.1-flash-live-preview", "size": "sample 1", "personas": "default", "collected_in": "workflow-bank.v1"}
           - {"scenario": "interruption-yield.v1", "stack": "xai/grok-voice-3.0", "size": "sample 1", "personas": "default", "collected_in": "workflow-bank.v1"}
           - {"scenario": "interruption-yield.v1", "stack": "elevenlabs/eleven_realtime_v1_mini", "size": "sample 1", "personas": "default", "collected_in": "workflow-bank.v1"}
           - {"scenario": "interruption-yield.v1", "stack": "elevenlabs/eleven_realtime_v1_max", "size": "sample 1", "personas": "default", "collected_in": "workflow-bank.v1"}
