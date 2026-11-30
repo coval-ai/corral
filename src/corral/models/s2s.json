@@ -21,7 +21,6 @@
     "api": "live",
     "options": { "voice": "Charon", "temperature": 0.8, "thinking": { "thinking_level": "MEDIUM" } }
   },
-  { "provider": "google", "name": "gemini-3.1-flash-live-preview", "api": "live", "options": { "voice": "Charon", "temperature": 0.8 } },
   {
     "provider": "xai",
     "name": "grok-voice-3.0",
