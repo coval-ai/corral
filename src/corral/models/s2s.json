@@ -50,5 +50,16 @@
         "output": { "format": { "type": "audio/pcm", "rate": 24000 }, "voice": "brian" }
       }
     }
+  },
+  {
+    "provider": "resia",
+    "name": "resia-fullplex-1",
+    "api": "live",
+    "delegation": {
+      "model": "gpt-5.6-terra",
+      "max_completion_tokens": 2048,
+      "reasoning": { "effort": "medium", "summary": "auto" },
+      "text": { "verbosity": "low" }
+    }
   }
 ]
