@@ -61,15 +61,6 @@ jobs:
           - {"scenario": "interruption-yield.v1", "stack": "xai/grok-voice-3.0", "size": "sample 1", "personas": "default", "collected_in": "workflow-bank.v1"}
           - {"scenario": "interruption-yield.v1", "stack": "elevenlabs/eleven_realtime_v1_mini", "size": "sample 1", "personas": "default", "collected_in": "workflow-bank.v1"}
           - {"scenario": "interruption-yield.v1", "stack": "elevenlabs/eleven_realtime_v1_max", "size": "sample 1", "personas": "default", "collected_in": "workflow-bank.v1"}
-          - {"scenario": "baseline-interruption.v1", "stack": "openai/gpt-realtime-2.1", "size": "sample 1", "personas": "default", "collected_in": "workflow-bank.v1"}
-          - {"scenario": "baseline-interruption.v1", "stack": "openai/gpt-realtime-2.1-mini", "size": "sample 1", "personas": "default", "collected_in": "workflow-bank.v1"}
-          - {"scenario": "baseline-interruption.v1", "stack": "openai/gpt-live-1", "size": "sample 1", "personas": "default", "collected_in": "workflow-bank.v1"}
-          - {"scenario": "baseline-interruption.v1", "stack": "google/gemini-3.8-live", "size": "sample 1", "personas": "default", "collected_in": "workflow-bank.v1"}
-          - {"scenario": "baseline-interruption.v1", "stack": "google/gemini-3.8-live-extended-thinking", "size": "sample 1", "personas": "default", "collected_in": "workflow-bank.v1"}
-          - {"scenario": "baseline-interruption.v1", "stack": "google/gemini-3.1-flash-live-preview", "size": "sample 1", "personas": "default", "collected_in": "workflow-bank.v1"}
-          - {"scenario": "baseline-interruption.v1", "stack": "xai/grok-voice-3.0", "size": "sample 1", "personas": "default", "collected_in": "workflow-bank.v1"}
-          - {"scenario": "baseline-interruption.v1", "stack": "elevenlabs/eleven_realtime_v1_mini", "size": "sample 1", "personas": "default", "collected_in": "workflow-bank.v1"}
-          - {"scenario": "baseline-interruption.v1", "stack": "elevenlabs/eleven_realtime_v1_max", "size": "sample 1", "personas": "default", "collected_in": "workflow-bank.v1"}
     uses: ./.github/workflows/benchmark.yml
     with:
       scenario: ${{ matrix.scenario }}
