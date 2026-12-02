@@ -94,6 +94,11 @@ def test_launch_runs_the_boards_metrics_one_call_at_a_time() -> None:
     body = launch_body("A" * 22, "P" * 22, "TSBANK", ["M1", "M2"], sample=0, display_name="S2S x")
     assert body["options"] == {"iteration_count": 1, "concurrency": 1}
     assert body["metric_ids"] == ["M1", "M2"]
+    assert body["metadata"] == {"display_name": "S2S x"}
+    labelled = launch_body(
+        "A" * 22, "P" * 22, "TSBANK", [], sample=0, display_name="x", test_set_name="Bank"
+    )
+    assert labelled["metadata"] == {"display_name": "x", "test_set": "Bank"}
     sampled = launch_body("A" * 22, "P" * 22, "TSBANK", [], sample=2, display_name="x")
     assert (
         sampled["options"]["sub_sample_size"] == 2 and "sub_sample_seed" not in sampled["options"]

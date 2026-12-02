@@ -121,6 +121,9 @@ class _Coval:
         self.launched.append(body)
         return {"run_id": f"R{len(self.launched)}", "status": "PENDING"}
 
+    def get_test_set(self, test_set_id: str) -> dict[str, Any]:
+        return {"id": test_set_id, "display_name": "Name Recognition"}
+
     def get_run(self, run_id: str) -> dict[str, Any]:
         self.polls[run_id] = self.polls.get(run_id, 0) + 1
         return {"run_id": run_id, "status": "COMPLETED" if self.polls[run_id] > 1 else "RUNNING"}
@@ -156,6 +159,7 @@ async def test_each_persona_gets_its_own_run_and_each_simulation_is_handled_once
     assert all(
         body["test_set_id"] == "TS" and body["metric_ids"] == ["M1"] for body in coval.launched
     )
+    assert all(body["metadata"]["test_set"] == "Name Recognition" for body in coval.launched)
     assert handled == ["R1-S1", "R2-S1"]
     assert [outcome.run["status"] for outcome in outcomes] == ["COMPLETED", "COMPLETED"]
     assert all(outcome.succeeded for outcome in outcomes)
