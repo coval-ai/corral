@@ -296,6 +296,7 @@ async def run_suite(
     if unknown:
         have = ", ".join(ids.test_case_ids) or "none it names"
         raise ValueError(f"no test case {', '.join(unknown)} in the suite; it has {have}")
+    test_set = await asyncio.to_thread(coval.get_test_set, ids.test_set_id)
     outcomes = []
     for persona, persona_id in zip(request.suite.personas, ids.persona_ids, strict=True):
         body = launch_body(
@@ -305,6 +306,7 @@ async def run_suite(
             ids.metric_ids,
             sample=request.sample,
             display_name=definition.display_name,
+            test_set_name=test_set.get("display_name"),
             seed=request.seed,
             test_case_ids=[ids.test_case_ids[name] for name in request.test_cases],
             repeats=request.repeats,

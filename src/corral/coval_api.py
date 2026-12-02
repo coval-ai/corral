@@ -137,6 +137,9 @@ class CovalClient:
     def get_agent(self, agent_id: str) -> dict[str, Any]:
         return _unwrap(self._request("GET", f"/agents/{agent_id}"), "agent")
 
+    def get_test_set(self, test_set_id: str) -> dict[str, Any]:
+        return _unwrap(self._request("GET", f"/test-sets/{test_set_id}"), "test_set")
+
     def get_run_template(self, template_id: str) -> dict[str, Any]:
         return _unwrap(self._request("GET", f"/run-templates/{template_id}"), "run_template")
 
@@ -233,6 +236,7 @@ def launch_body(
     *,
     sample: int,
     display_name: str,
+    test_set_name: str | None = None,
     seed: int | None = None,
     test_case_ids: list[str] | None = None,
     repeats: int = 1,
@@ -246,13 +250,16 @@ def launch_body(
         options["sub_sample_size"] = sample
         if seed is not None:
             options["sub_sample_seed"] = seed
+    metadata = {"display_name": display_name}
+    if test_set_name:
+        metadata["test_set"] = test_set_name
     return {
         "agent_id": agent_id,
         "persona_id": persona_id,
         "test_set_id": test_set_id,
         "metric_ids": metrics,
         "options": options,
-        "metadata": {"display_name": display_name},
+        "metadata": metadata,
     }
 
 
