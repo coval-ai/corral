@@ -100,7 +100,7 @@ def sync_suite(client: CovalClient, suite: Suite) -> SuiteIds:
         return SuiteIds(
             test_set_id, persona_ids, metric_ids, _sync_test_cases(client, test_set_id, cases)
         )
-    return SuiteIds(test_set_id, persona_ids, metric_ids)
+    return SuiteIds(test_set_id, persona_ids, metric_ids, suite.test_case_ids)
 
 
 def _sync_kind(client: CovalClient, kind: Kind, entries: list[Entry]) -> list[str]:
