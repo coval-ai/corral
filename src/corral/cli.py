@@ -583,7 +583,7 @@ def main() -> None:
             request = replace(request, workspace_source=source)
 
     if request is not None:
-        known = request.suite.keyed_test_cases()
+        known = request.suite.keyed_test_cases() or request.suite.test_case_ids
         unknown = [name for name in args.test_cases if name not in known]
         if unknown:
             have = ", ".join(known) or "none it names"

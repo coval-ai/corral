@@ -58,6 +58,7 @@ class _Entry(BaseModel):
     system_prompt_uri: str | None = None
     tools_uri: str | None = None
     run_template_ids: dict[str, str] = {}
+    test_case_ids: dict[str, str] = {}
 
 
 def load_manifest(
@@ -171,6 +172,7 @@ def resolve(suite: Suite, manifest: dict[str, Any], source: str) -> Suite:
         personas=[persona.id for persona in personas],
         metrics=list(dict.fromkeys(metrics)),
         sample=suite.sample,
+        test_case_ids=entry.test_case_ids,
     )
 
 
