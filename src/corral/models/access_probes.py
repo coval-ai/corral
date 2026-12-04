@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import asyncio
 import json
-from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
+from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from dataclasses import dataclass, field
 from typing import Any, Protocol
@@ -48,7 +48,7 @@ Connect = Callable[[str, Mapping[str, str]], AbstractAsyncContextManager[Socket]
 
 
 @asynccontextmanager
-async def _connect(url: str, headers: Mapping[str, str]) -> AsyncIterator[Socket]:
+async def _connect(url: str, headers: Mapping[str, str]) -> AsyncGenerator[Socket]:
     async with websocket_connect(url, additional_headers=dict(headers)) as socket:
         yield socket
 

@@ -3,7 +3,7 @@
 
 import asyncio
 import json
-from collections.abc import AsyncIterator, Mapping
+from collections.abc import AsyncGenerator, Mapping
 from contextlib import asynccontextmanager
 from typing import Any
 
@@ -59,7 +59,7 @@ class FakeSocket:
 
 def connecting(socket: FakeSocket, seen: dict[str, Any] | None = None) -> Transports:
     @asynccontextmanager
-    async def connect(url: str, headers: Mapping[str, str]) -> AsyncIterator[Socket]:
+    async def connect(url: str, headers: Mapping[str, str]) -> AsyncGenerator[Socket]:
         if seen is not None:
             seen["url"], seen["headers"] = url, dict(headers)
         yield socket
@@ -69,7 +69,7 @@ def connecting(socket: FakeSocket, seen: dict[str, Any] | None = None) -> Transp
 
 def refusing(error: Exception) -> Transports:
     @asynccontextmanager
-    async def connect(url: str, headers: Mapping[str, str]) -> AsyncIterator[Socket]:
+    async def connect(url: str, headers: Mapping[str, str]) -> AsyncGenerator[Socket]:
         raise error
         yield  # pragma: no cover
 
@@ -333,7 +333,7 @@ async def test_the_report_skips_vendors_without_a_key_and_fails_on_any_problem(
         return vendors_answer(request)
 
     @asynccontextmanager
-    async def connect(url: str, headers: Mapping[str, str]) -> AsyncIterator[Socket]:
+    async def connect(url: str, headers: Mapping[str, str]) -> AsyncGenerator[Socket]:
         if "x.ai/v1/stt" in url:
             yield FakeSocket({"type": "transcript.created"})
         elif "x.ai/v1/tts" in url:
@@ -379,7 +379,7 @@ async def test_a_clean_report_exits_zero(
     monkeypatch.setattr(check_access, "coval_problem", lambda _settings: None)
 
     @asynccontextmanager
-    async def connect(url: str, headers: Mapping[str, str]) -> AsyncIterator[Socket]:
+    async def connect(url: str, headers: Mapping[str, str]) -> AsyncGenerator[Socket]:
         if "generativelanguage" in url:
             yield FakeSocket({"setupComplete": {}})
         elif "x.ai/v1/stt" in url:
