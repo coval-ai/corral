@@ -147,3 +147,70 @@ def test_a_completed_run_with_a_failed_call_is_not_a_success() -> None:
     assert not run_succeeded(failed)
     assert run_succeeded({"status": "COMPLETED", "progress": {"failed_test_cases": 0}})
     assert results_lines(failed) == ["run R2 COMPLETED", "  1 of 1 calls failed"]
+
+
+def _flaky_client(
+    answers: list[httpx.Response | Exception], monkeypatch: pytest.MonkeyPatch
+) -> tuple[CovalClient, list[str], list[float]]:
+    """A client whose requests get ``answers`` in turn, with the methods it sent and how long
+    it waited between tries."""
+    sent: list[str] = []
+    waits: list[float] = []
+    queue = iter(answers)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        sent.append(request.method)
+        answer = next(queue)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    monkeypatch.setattr("corral.coval_api.time.sleep", waits.append)
+    client = CovalClient("coval-key", "https://api.coval.dev/v1", httpx.MockTransport(handler))
+    return client, sent, waits
+
+
+def test_a_read_that_hits_a_bad_gateway_or_times_out_is_tried_again(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client, sent, waits = _flaky_client(
+        [
+            httpx.Response(502),
+            httpx.ReadTimeout("slow"),
+            httpx.Response(429),
+            httpx.Response(200, json={"run": {"run_id": "R1", "status": "IN PROGRESS"}}),
+        ],
+        monkeypatch,
+    )
+
+    assert client.get_run("R1") == {"run_id": "R1", "status": "IN PROGRESS"}
+    assert sent == ["GET", "GET", "GET", "GET"]
+    assert waits == [1.0, 2.0, 4.0]
+
+
+def test_a_read_that_keeps_failing_gives_up_with_the_last_answer(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client, sent, waits = _flaky_client([httpx.Response(502, text="bad gateway")] * 5, monkeypatch)
+
+    with pytest.raises(SyncError, match=r"GET /runs/R1 -> 502: bad gateway"):
+        client.get_run("R1")
+    assert sent == ["GET"] * 5
+    assert waits == [1.0, 2.0, 4.0, 8.0]
+
+
+def test_a_read_that_keeps_timing_out_is_a_sync_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    client, sent, _ = _flaky_client([httpx.ReadTimeout("slow")] * 5, monkeypatch)
+
+    with pytest.raises(SyncError, match=r"GET /runs/R1: ReadTimeout\('slow'\)"):
+        client.get_run("R1")
+    assert sent == ["GET"] * 5
+
+
+def test_a_launch_is_sent_once_however_coval_answers(monkeypatch: pytest.MonkeyPatch) -> None:
+    client, sent, waits = _flaky_client([httpx.Response(502, text="bad gateway")], monkeypatch)
+
+    with pytest.raises(SyncError, match=r"POST /runs -> 502: bad gateway"):
+        client.launch_run({"agent_id": "A"})
+    assert sent == ["POST"]
+    assert waits == []
