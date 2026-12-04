@@ -7,3 +7,13 @@ repos:
         language: system
         pass_filenames: false
         files: ^(src/corral/models/.*\.json|src/corral/scenarios/.*|\.github/benchmarks\.json|scripts/gen_benchmark_workflow\.py)$
+      - id: ruff-check
+        name: ruff check
+        entry: uv run ruff check --fix
+        language: system
+        types_or: [python, pyi]
+      - id: ruff-format
+        name: ruff format
+        entry: uv run ruff format
+        language: system
+        types_or: [python, pyi]
