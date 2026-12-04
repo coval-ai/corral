@@ -5,11 +5,13 @@
 
 miniaudio ships its own audio library in its wheel on Mac, Windows and Linux, so talk needs
 nothing installed beyond ``uv sync``. Its devices run on their own thread and talk to us
-through generators: the mic sends us bytes, and the speakers ask us for a number of frames.
+through generators: the mic sends us arrays of samples, and the speakers ask us for a number
+of frames.
 """
 
 from __future__ import annotations
 
+import array
 import asyncio
 import threading
 from collections.abc import Generator
@@ -103,7 +105,9 @@ class _Mic(BaseInputTransport):
             self._device = None
         self._canceller.close()
 
-    def _listen(self, loop: asyncio.AbstractEventLoop) -> Generator[None, bytes, None]:
+    def _listen(
+        self, loop: asyncio.AbstractEventLoop
+    ) -> Generator[None, bytes | array.array[int], None]:
         """Runs on miniaudio's thread: each capture buffer, cleaned, becomes a frame."""
         while True:
             audio = yield
