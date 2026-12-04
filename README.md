@@ -163,6 +163,6 @@ These are the same checks CI runs:
 
 ```bash
 uv run ruff check . && uv run ruff format --check .
-uv run mypy --strict src tests scripts
+uv run mypy src tests scripts
 uv run pytest
 ```
