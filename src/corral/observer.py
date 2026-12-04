@@ -47,7 +47,7 @@ import contextlib
 import dataclasses
 import json
 import time
-from collections.abc import AsyncIterator, Callable, Mapping
+from collections.abc import AsyncGenerator, Callable, Mapping
 from typing import Any
 
 from loguru import logger
@@ -257,7 +257,7 @@ def models_by_modality(agent: Agent) -> dict[str, dict[str, str]]:
 
 
 @contextlib.asynccontextmanager
-async def tracing(settings: Settings, simulation_id: str) -> AsyncIterator[Tracer | None]:
+async def tracing(settings: Settings, simulation_id: str) -> AsyncGenerator[Tracer | None]:
     """A tracer whose spans go to Coval under the simulation, flushed on the way out.
     None without a Coval key, since there is nothing to send them under."""
     key = settings.coval_api_key.get_secret_value() if settings.coval_api_key else ""
