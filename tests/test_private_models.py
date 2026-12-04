@@ -73,7 +73,8 @@ def test_a_private_vendor_runs_on_a_known_service_with_its_own_key_and_socket(
     assert isinstance(native.model, ElevenRealtimeLLMService)
     assert native.model.base_url == "wss://acme.test/v1/realtime?model=voice-1"
     assert native.model.api_key == "ac"
-    api, _ = models.resolve_s2s(agent.stack.rows[0], settings)  # type: ignore[arg-type]
+    assert isinstance(agent.stack, models.Native)
+    api, _ = models.resolve_s2s(agent.stack.s2s, settings)
     assert api.model_probe.base_url == "wss://acme.test/v1/realtime"
     assert models.VENDORS["acme"].headers("ac") == {"xi-api-key": "ac"}
 
