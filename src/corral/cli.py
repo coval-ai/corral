@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import _colorize
 import argparse
 import asyncio
 import importlib.util
@@ -15,8 +16,6 @@ from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, NoReturn
-
-import _colorize
 
 from corral import benchmark, talk
 from corral.agent import Agent, load_asset_agent, load_cascade_agent, load_native_agent
@@ -94,7 +93,7 @@ def pick(options: list[str], prompt: str, read: Reader, default: int = 0) -> int
     while True:
         try:
             answer = read(f"[1-{len(options)}, default {default + 1}]: ").strip()
-        except (KeyboardInterrupt, EOFError):
+        except KeyboardInterrupt, EOFError:
             print()
             raise SystemExit(130) from None
         lines += 1
