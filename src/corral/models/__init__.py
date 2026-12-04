@@ -605,7 +605,7 @@ def _responses_delegation(spec: Mapping[str, Any], system_prompt: str) -> object
         OpenAIResponsesReasoningConfig,
     )
 
-    fields = {"system_instruction": system_prompt, **spec}
+    fields: dict[str, Any] = {"system_instruction": system_prompt, **spec}
     service_tier = fields.pop("service_tier", None)
     if "reasoning" in fields:
         fields["reasoning"] = OpenAIResponsesReasoningConfig(**fields["reasoning"])
