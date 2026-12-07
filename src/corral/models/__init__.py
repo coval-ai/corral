@@ -43,6 +43,7 @@ from corral.models.access_probes import (
     GEMINI_LIVE_PROTOCOL,
     OPENAI_LIVE_PROTOCOL,
     OPENAI_REALTIME_PROTOCOL,
+    RIME_PRISM_PROTOCOL,
     SONIOX_TTS_PROTOCOL,
     XAI_STT_PROTOCOL,
     XAI_TTS_PROTOCOL,
@@ -289,6 +290,17 @@ VENDORS: dict[str, Vendor] = {
                 reports_turn_end=False,
                 waits_for_cue=True,
                 delegates=True,
+            )
+        },
+    ),
+    "rime": Vendor(
+        "rime_api_key",
+        None,
+        s2s={
+            "realtime": S2sApi(
+                "corral.models.rime:RimePrismLLMService",
+                RIME_PRISM_PROTOCOL,
+                base_url="wss://prism.api.rime.ai/v1/realtime",
             )
         },
     ),

@@ -38,6 +38,7 @@ KEYS: dict[str, Any] = {
     "gemini_api_key": "gm",
     "xai_api_key": "xa",
     "resia_api_key": "rs",
+    "rime_api_key": "rm",
 }
 ALL_KEYS = Settings(_env_file=None, **KEYS)
 OK = httpx.MockTransport(lambda _request: httpx.Response(200))
@@ -399,4 +400,5 @@ async def test_a_clean_report_exits_zero(
     lines = capsys.readouterr().out.splitlines()
     assert not any("failed" in line for line in lines)
     models = sum(len(getattr(catalog(), m)) for m in ("stt", "llm", "tts", "s2s"))
-    assert sum(line.endswith(" ok") for line in lines) == 1 + len(VENDORS) + models
+    checked = sum(vendor.key_probe is not None for vendor in VENDORS.values())
+    assert sum(line.endswith(" ok") for line in lines) == 1 + checked + models

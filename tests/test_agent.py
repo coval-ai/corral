@@ -44,6 +44,7 @@ def test_a_native_model_is_a_stack_of_one() -> None:
         "xai/grok-voice-3.0",
         "elevenlabs/eleven_realtime_v1_mini",
         "elevenlabs/eleven_realtime_v1_max",
+        "rime/prism",
         "resia/resia-fullplex-1",
     ]
     agent = agents.load_native_agent("default", "openai/gpt-realtime-2.1")

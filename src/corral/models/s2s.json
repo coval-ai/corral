@@ -51,6 +51,7 @@
       }
     }
   },
+  { "provider": "rime", "name": "prism", "options": { "voice": "astra" } },
   {
     "provider": "resia",
     "name": "resia-fullplex-1",
