@@ -18,6 +18,7 @@ from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
 
 from corral import benchmark
 from corral.agent import load_cascade_agent
+from corral.assets import resolve
 from corral.coval_api import CovalClient
 from corral.coval_sdk import SDK_SAMPLE_RATE_HZ, CovalSdkTransport
 from corral.scenarios import Suite, require_suite
@@ -163,6 +164,55 @@ async def test_each_persona_gets_its_own_run_and_each_simulation_is_handled_once
     assert handled == ["R1-S1", "R2-S1"]
     assert [outcome.run["status"] for outcome in outcomes] == ["COMPLETED", "COMPLETED"]
     assert all(outcome.succeeded for outcome in outcomes)
+
+
+class _Known(_Coval):
+    """Has every test set, persona and metric it is asked about."""
+
+    def exists(self, path: str, item_id: str) -> bool:
+        return True
+
+
+async def test_a_test_case_named_from_the_manifest_is_the_one_launched() -> None:
+    manifest = {
+        "workflow-bank": {
+            "v1": {
+                "workspace_id": "W1",
+                "test_set_id": "TS1",
+                "personas": {"clean": {"id": "P-clean"}},
+                "metric_ids": {"judge": "M-judge"},
+                "test_case_ids": {"wire-1": "TC1", "wire-2": "TC2"},
+            }
+        }
+    }
+    suite = resolve(Suite(assets="workflow-bank.v1"), manifest, "map.json")
+    request = benchmark.run_request(
+        suite,
+        suite.workspace,
+        smoke=False,
+        today=date(2026, 10, 22),
+        wait=False,
+        test_cases=["wire-2"],
+    )
+    coval = _Known()
+
+    async def handler(simulation_id: str) -> None:
+        pass
+
+    with (
+        patch.object(benchmark, "sync_target", return_value="A"),
+        patch.object(benchmark, "POLL_SECS", 0),
+    ):
+        agent = load_cascade_agent("default", *REFERENCE)
+        await benchmark.run_suite(cast(CovalClient, coval), agent, request, "W1", handler)
+
+    (body,) = coval.launched
+    assert (body["test_set_id"], body["persona_id"], body["metric_ids"]) == (
+        "TS1",
+        "P-clean",
+        ["M-judge"],
+    )
+    assert body["options"] == {"iteration_count": 1, "concurrency": 1, "test_case_ids": ["TC2"]}
 
 
 class _Repeats(_Coval):

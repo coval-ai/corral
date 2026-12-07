@@ -54,6 +54,7 @@ class Suite(JsonModel):
 
     ``assets`` names a ``<scenario>.<version>`` in the manifest at CORRAL_ASSETS_URI instead of
     ids; ``personas`` and ``metrics`` are then names from that entry, all metrics when left out.
+    ``test_case_ids`` names the cases of a test set given by id, as the manifest lists them.
     """
 
     assets: str | None = None
@@ -62,6 +63,7 @@ class Suite(JsonModel):
     personas: list[Entry] = Field(default_factory=list)
     metrics: list[Entry] = Field(default_factory=list)
     sample: int | None = Field(default=None, ge=1)
+    test_case_ids: dict[str, str] = Field(default_factory=dict)
 
     @model_validator(mode="after")
     def _one_source(self) -> Suite:

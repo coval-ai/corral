@@ -97,6 +97,10 @@ def test_a_suite_of_ids_is_used_as_is_once_coval_has_each() -> None:
         workspace.items[collection][item_id] = {"id": item_id}
     suite = Suite(test_set="TS", personas=["P1"], metrics=["M1"])
     assert sync_suite(workspace.client(), suite) == SuiteIds("TS", ["P1"], ["M1"])
+    named = suite.model_copy(update={"test_case_ids": {"wire-1": "TC1"}})
+    assert sync_suite(workspace.client(), named) == SuiteIds(
+        "TS", ["P1"], ["M1"], {"wire-1": "TC1"}
+    )
     assert workspace.writes == []
 
 

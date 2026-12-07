@@ -33,6 +33,7 @@ MANIFEST = {
             "personas": {"clean": {"id": "P-clean", "version": "v1"}, "low": {"id": "P-low"}},
             "metric_ids": {"judge": "M-judge", "latency": "M-latency"},
             "schedules": {"clean": {"enabled": True}},
+            "test_case_ids": {"wire-1": "TC1", "wire-2": "TC2"},
         }
     }
 }
@@ -58,6 +59,7 @@ def test_assets_resolve_to_the_first_persona_and_every_metric_unless_told_all() 
         personas=["P-clean"],
         metrics=["M-judge", "M-latency"],
         sample=2,
+        test_case_ids={"wire-1": "TC1", "wire-2": "TC2"},
     )
     every = resolve(Suite(assets="workflow-bank.v1", personas=["all"]), MANIFEST, "map.json")
     assert every.personas == ["P-clean", "P-low"]

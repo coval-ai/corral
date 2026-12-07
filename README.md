@@ -77,6 +77,7 @@ uv run corral benchmark --scenario id_roulette --stt soniox/stt-rt-v6 --llm goog
 - `--smoke` (benchmark) runs a single test case, handy for checking the wiring.
 - `--test-cases` (benchmark) runs just the test cases you name, like
   `--test-cases email-1,postcode-2`, and `--repeats` runs each one that many times.
+  With `--assets`, the names are the ones the manifest lists for that scenario.
 - `--json` (benchmark) is for running Corral from another program. See
   [Running it from a script](#running-it-from-a-script).
 - `--full` (benchmark) runs every test case even when the suite's `coval.json`
