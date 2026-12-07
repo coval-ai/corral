@@ -73,7 +73,8 @@ class ElevenRealtimeLLMService(OpenAIRealtimeLLMService):
                 input_token_details=events.TokenDetails(),
                 output_token_details=events.TokenDetails(),
             )
-        await super()._handle_evt_response_done(evt)
+        parent: Any = super()
+        await parent._handle_evt_response_done(evt)
 
     async def _receive_task_handler(self) -> None:
         service: Any = self
