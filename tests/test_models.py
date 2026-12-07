@@ -29,6 +29,7 @@ from corral.config import STT_FINALIZE_FALLBACK_SECS, Settings
 from corral.models.access_probes import OPENAI_REALTIME_PROTOCOL
 from corral.models.eleven import ElevenRealtimeLLMService
 from corral.models.resia import ResiaLiveLLMService
+from corral.models.rime import RimePrismLLMService
 
 REFERENCE = ("deepgram/nova-3", "openai/gpt-4.1", "elevenlabs/eleven_flash_v2")
 SONIOX_GEMINI = ("soniox/stt-rt-v6", "google/gemini-2.5-flash", "soniox/tts-rt-v2")
@@ -41,6 +42,7 @@ KEYS: dict[str, Any] = {
     "gemini_api_key": "gm",
     "xai_api_key": "xa",
     "resia_api_key": "rs",
+    "rime_api_key": "rm",
 }
 
 
@@ -246,6 +248,20 @@ async def test_eleven_sends_its_key_in_xi_api_key_not_bearer() -> None:
     assert connect.call_args.kwargs["additional_headers"] == {"xi-api-key": "el"}
 
 
+async def test_rime_prism_runs_on_rimes_client_with_our_key_and_closes_it() -> None:
+    agent = load_native_agent("default", "rime/prism")
+    prism = models.resolve(agent.stack, "x", Settings(_env_file=None, **KEYS))
+    assert isinstance(prism, models.NativeService) and prism.reports_turn_end
+    assert isinstance(prism.model, RimePrismLLMService)
+    assert prism.model._client is prism.model._corral_client
+    assert prism.model._endpoint == "wss://prism.api.rime.ai/v1/realtime"
+    settings = vars(prism.model._settings)
+    assert (settings["model"], settings["voice"]) == ("prism", "astra")
+    assert settings["system_instruction"] == "x"
+    await prism.model.cleanup()
+    assert prism.model._corral_client._closed
+
+
 def test_turn_ends_and_delegation_come_from_the_vendors_api_not_its_name() -> None:
     settings = Settings(_env_file=None, **KEYS)
     delegating = models.S2sModel(provider="openai", name="x", delegation={"model": "y"})
@@ -278,7 +294,7 @@ def test_a_bad_provider_or_a_missing_key_fails_before_anything_connects() -> Non
     native = load_native_agent("default", "openai/gpt-realtime-2.1")
     with pytest.raises(RuntimeError, match="OPENAI_API_KEY is unset"):
         models.resolve(native.stack, "x", no_openai)
-    assert models.supported("s2s") == ["elevenlabs", "google", "openai", "resia", "xai"]
+    assert models.supported("s2s") == ["elevenlabs", "google", "openai", "resia", "rime", "xai"]
 
 
 def test_every_vendor_check_sends_its_key_the_way_that_vendor_wants() -> None:
@@ -286,7 +302,8 @@ def test_every_vendor_check_sends_its_key_the_way_that_vendor_wants() -> None:
 
     def record(request: httpx.Request) -> httpx.Response:
         seen[request.url.host] = request
-        return httpx.Response(400 if request.url.host == "api.resia.ai" else 200)
+        taken = request.url.host in ("api.resia.ai", "prism.api.rime.ai")
+        return httpx.Response(400 if taken else 200)
 
     settings = Settings(_env_file=None, **KEYS)
     for provider in models.VENDORS:
@@ -298,6 +315,7 @@ def test_every_vendor_check_sends_its_key_the_way_that_vendor_wants() -> None:
     assert seen["generativelanguage.googleapis.com"].headers["x-goog-api-key"] == "gm"
     assert seen["api.x.ai"].headers["Authorization"] == "Bearer xa"
     assert seen["api.resia.ai"].headers["Authorization"] == "Bearer rs"
+    assert seen["prism.api.rime.ai"].headers["Authorization"] == "Bearer rm"
     assert all(request.method == "GET" and not request.url.query for request in seen.values())
 
 

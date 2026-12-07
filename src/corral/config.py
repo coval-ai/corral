@@ -42,6 +42,7 @@ class Settings(BaseSettings):
     gemini_api_key: SecretStr | None = None
     xai_api_key: SecretStr | None = None
     resia_api_key: SecretStr | None = None
+    rime_api_key: SecretStr | None = None
 
     coval_api_key: SecretStr | None = None
     coval_api_base: str = "https://api.coval.dev/v1"

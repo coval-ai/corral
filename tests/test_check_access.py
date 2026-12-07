@@ -38,6 +38,7 @@ KEYS: dict[str, Any] = {
     "gemini_api_key": "gm",
     "xai_api_key": "xa",
     "resia_api_key": "rs",
+    "rime_api_key": "rm",
 }
 ALL_KEYS = Settings(_env_file=None, **KEYS)
 OK = httpx.MockTransport(lambda _request: httpx.Response(200))
@@ -82,7 +83,7 @@ ELEVEN_LISTING = [{"model_id": "eleven_flash_v2"}, {"model_id": "eleven_v3"}]
 
 def vendors_answer(request: httpx.Request) -> httpx.Response:
     """Every key GET and model GET is fine, and the two listings hold corral's models."""
-    if request.url.host == "api.resia.ai":
+    if request.url.host in ("api.resia.ai", "prism.api.rime.ai"):
         return httpx.Response(400)
     if request.url.host == "api.soniox.com" and request.url.path == "/v1/models":
         return httpx.Response(200, json=SONIOX_LISTING)
