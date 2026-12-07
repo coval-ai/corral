@@ -39,6 +39,7 @@ KEYS: dict[str, Any] = {
     "xai_api_key": "xa",
     "resia_api_key": "rs",
     "rime_api_key": "rm",
+    "alibaba_api_key": "al",
 }
 ALL_KEYS = Settings(_env_file=None, **KEYS)
 OK = httpx.MockTransport(lambda _request: httpx.Response(200))
