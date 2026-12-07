@@ -243,6 +243,10 @@ def _nothing(_model: str, _options: Mapping[str, Any]) -> list[dict[str, Any]]:
     return []
 
 
+def _phonic_config(model: str, _options: Mapping[str, Any]) -> list[dict[str, Any]]:
+    return [{"type": "config", "model": model}]
+
+
 def _session_start(model: str, _options: Mapping[str, Any]) -> list[dict[str, Any]]:
     return [{"type": "session.start", "session": {"model": model}}]
 
@@ -308,6 +312,7 @@ def _setup_complete(event: object) -> str | None:
 OPENAI_REALTIME_PROTOCOL = SessionProtocol(_model_in_query, _nothing, _typed("session.created"))
 OPENAI_LIVE_PROTOCOL = SessionProtocol(_base_only, _session_start, _typed("session.started"))
 RIME_PRISM_PROTOCOL = SessionProtocol(_base_only, _nothing, _typed("session.created"))
+PHONIC_PROTOCOL = SessionProtocol(_base_only, _phonic_config, _typed("ready_to_start_conversation"))
 GEMINI_LIVE_PROTOCOL = SessionProtocol(_gemini_socket, _gemini_setup, _setup_complete)
 DEEPGRAM_LISTEN_PROTOCOL = SessionProtocol(_deepgram_listen, _nothing, None)
 SONIOX_TTS_PROTOCOL = SessionProtocol(_soniox_tts_socket, _soniox_one_character, _soniox_spoke)

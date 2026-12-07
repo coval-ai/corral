@@ -32,6 +32,7 @@ jobs:
           - {"scenario": "id_roulette (repo)", "stack": "elevenlabs/eleven_realtime_v1_max", "size": "sample 1", "personas": "all", "collected_in": ""}
           - {"scenario": "id_roulette (repo)", "stack": "rime/prism", "size": "sample 1", "personas": "all", "collected_in": ""}
           - {"scenario": "id_roulette (repo)", "stack": "alibaba/qwen3.8-omni-flash-realtime", "size": "sample 1", "personas": "all", "collected_in": ""}
+          - {"scenario": "id_roulette (repo)", "stack": "phonic/phonic-1", "size": "sample 1", "personas": "all", "collected_in": ""}
           - {"scenario": "id_roulette (repo)", "stack": "resia/resia-fullplex-1", "size": "sample 1", "personas": "all", "collected_in": ""}
           - {"scenario": "id_roulette (repo)", "stack": "deepgram/nova-3 + openai/gpt-4.1 + elevenlabs/eleven_flash_v2", "size": "sample 1", "personas": "all", "collected_in": ""}
           - {"scenario": "id_roulette (repo)", "stack": "soniox/stt-rt-v6 + google/gemini-2.5-flash + elevenlabs/eleven_flash_v2", "size": "sample 1", "personas": "all", "collected_in": ""}
@@ -46,6 +47,7 @@ jobs:
           - {"scenario": "workflow-bank.v1", "stack": "elevenlabs/eleven_realtime_v1_max", "size": "full", "personas": "all", "collected_in": "workflow-bank.v1"}
           - {"scenario": "workflow-bank.v1", "stack": "rime/prism", "size": "full", "personas": "all", "collected_in": "workflow-bank.v1"}
           - {"scenario": "workflow-bank.v1", "stack": "alibaba/qwen3.8-omni-flash-realtime", "size": "full", "personas": "all", "collected_in": "workflow-bank.v1"}
+          - {"scenario": "workflow-bank.v1", "stack": "phonic/phonic-1", "size": "full", "personas": "all", "collected_in": "workflow-bank.v1"}
           - {"scenario": "workflow-bank.v1", "stack": "resia/resia-fullplex-1", "size": "full", "personas": "all", "collected_in": "workflow-bank.v1"}
           - {"scenario": "interruption-backchannel.v1", "stack": "openai/gpt-realtime-2.1", "size": "sample 1", "personas": "default", "collected_in": "workflow-bank.v1"}
           - {"scenario": "interruption-backchannel.v1", "stack": "openai/gpt-realtime-2.1-mini", "size": "sample 1", "personas": "default", "collected_in": "workflow-bank.v1"}
@@ -57,6 +59,7 @@ jobs:
           - {"scenario": "interruption-backchannel.v1", "stack": "elevenlabs/eleven_realtime_v1_max", "size": "sample 1", "personas": "default", "collected_in": "workflow-bank.v1"}
           - {"scenario": "interruption-backchannel.v1", "stack": "rime/prism", "size": "sample 1", "personas": "default", "collected_in": "workflow-bank.v1"}
           - {"scenario": "interruption-backchannel.v1", "stack": "alibaba/qwen3.8-omni-flash-realtime", "size": "sample 1", "personas": "default", "collected_in": "workflow-bank.v1"}
+          - {"scenario": "interruption-backchannel.v1", "stack": "phonic/phonic-1", "size": "sample 1", "personas": "default", "collected_in": "workflow-bank.v1"}
           - {"scenario": "interruption-backchannel.v1", "stack": "resia/resia-fullplex-1", "size": "sample 1", "personas": "default", "collected_in": "workflow-bank.v1"}
           - {"scenario": "interruption-yield.v1", "stack": "openai/gpt-realtime-2.1", "size": "sample 1", "personas": "default", "collected_in": "workflow-bank.v1"}
           - {"scenario": "interruption-yield.v1", "stack": "openai/gpt-realtime-2.1-mini", "size": "sample 1", "personas": "default", "collected_in": "workflow-bank.v1"}
@@ -68,6 +71,7 @@ jobs:
           - {"scenario": "interruption-yield.v1", "stack": "elevenlabs/eleven_realtime_v1_max", "size": "sample 1", "personas": "default", "collected_in": "workflow-bank.v1"}
           - {"scenario": "interruption-yield.v1", "stack": "rime/prism", "size": "sample 1", "personas": "default", "collected_in": "workflow-bank.v1"}
           - {"scenario": "interruption-yield.v1", "stack": "alibaba/qwen3.8-omni-flash-realtime", "size": "sample 1", "personas": "default", "collected_in": "workflow-bank.v1"}
+          - {"scenario": "interruption-yield.v1", "stack": "phonic/phonic-1", "size": "sample 1", "personas": "default", "collected_in": "workflow-bank.v1"}
           - {"scenario": "interruption-yield.v1", "stack": "resia/resia-fullplex-1", "size": "sample 1", "personas": "default", "collected_in": "workflow-bank.v1"}
     uses: ./.github/workflows/benchmark.yml
     with:

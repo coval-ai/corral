@@ -9,7 +9,10 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import httpx
 import pytest
 from google.genai.types import ThinkingLevel
+from pipecat.adapters.llm.schemas.function_schema import FunctionSchema
+from pipecat.adapters.llm.schemas.tools_schema import ToolsSchema
 from pipecat.frames.frames import InputAudioRawFrame
+from pipecat.processors.aggregators.llm_context import LLMContext
 from pipecat.services.deepgram.stt import DeepgramSTTService
 from pipecat.services.elevenlabs.tts import ElevenLabsTTSService
 from pipecat.services.google.gemini_live.llm import GeminiLiveLLMService
@@ -32,6 +35,7 @@ from corral.config import STT_FINALIZE_FALLBACK_SECS, Settings
 from corral.models import qwen as qwen_module
 from corral.models.access_probes import OPENAI_REALTIME_PROTOCOL
 from corral.models.eleven import ElevenRealtimeLLMService
+from corral.models.phonic import PhonicLLMService
 from corral.models.qwen import QwenRealtimeLLMService
 from corral.models.resia import ResiaLiveLLMService
 from corral.models.rime import RimePrismLLMService
@@ -49,6 +53,7 @@ KEYS: dict[str, Any] = {
     "resia_api_key": "rs",
     "rime_api_key": "rm",
     "alibaba_api_key": "al",
+    "phonic_api_key": "ph",
 }
 
 
@@ -328,6 +333,57 @@ async def test_qwen_gets_its_session_flat_and_its_events_under_todays_names() ->
     }
 
 
+async def test_phonic_is_configured_like_its_coval_agent_and_plays_only_the_agents_turns() -> None:
+    agent = load_native_agent("default", "phonic/phonic-1")
+    phonic = models.resolve(agent.stack, "x", Settings(_env_file=None, **KEYS))
+    assert isinstance(phonic, models.NativeService) and phonic.reports_turn_end
+    assert isinstance(phonic.model, PhonicLLMService)
+    service = cast(Any, phonic.model)
+    service._socket = MagicMock(send=AsyncMock())
+    lookup = FunctionSchema(
+        name="lookup", description="d", properties={"detail": {"type": "string"}}, required=[]
+    )
+    await service._configure(LLMContext(tools=ToolsSchema(standard_tools=[lookup])))
+    await service._configure(LLMContext())
+    (config,) = (json.loads(call.args[0]) for call in service._socket.send.call_args_list)
+    tool = config.pop("tools")[0]
+    assert config == {
+        "type": "config",
+        "model": "phonic-1",
+        "system_prompt": "x",
+        "input_format": "pcm_16000",
+        "output_format": "pcm_24000",
+        "generate_welcome_message": True,
+        "voice_id": "grant",
+        "intelligence_level": "high",
+    }
+    assert tool["type"] == "custom_websocket" and not tool["require_speech_before_tool_call"]
+    assert tool["tool_schema"]["function"]["name"] == "lookup"
+
+    pushed: list[Any] = []
+    forty_ms = InputAudioRawFrame(audio=bytes(3200), sample_rate=16000, num_channels=1)
+    with patch.object(service, "push_frame", AsyncMock(side_effect=pushed.append)):
+        await service._send_audio(forty_ms)
+        await service._handle({"type": "ready_to_start_conversation"})
+        await service._send_audio(forty_ms)
+        await service._handle({"type": "audio_chunk", "audio": "AAAA", "text": ""})
+        await service._handle({"type": "assistant_started_speaking"})
+        await service._handle({"type": "audio_chunk", "audio": "AAAA", "text": "Hi"})
+        await service._handle({"type": "assistant_finished_speaking"})
+        await service._handle({"type": "audio_chunk", "audio": "AAAA", "text": ""})
+    sent = [json.loads(call.args[0])["type"] for call in service._socket.send.call_args_list]
+    assert sent == ["config", "audio_chunk", "audio_chunk", "audio_chunk"]
+    assert [type(frame).__name__ for frame in pushed] == [
+        "LLMFullResponseStartFrame",
+        "TTSStartedFrame",
+        "LLMTextFrame",
+        "TTSTextFrame",
+        "TTSAudioRawFrame",
+        "TTSStoppedFrame",
+        "LLMFullResponseEndFrame",
+    ]
+
+
 async def test_rime_prism_runs_on_rimes_client_with_our_key_and_closes_it() -> None:
     agent = load_native_agent("default", "rime/prism")
     prism = models.resolve(agent.stack, "x", Settings(_env_file=None, **KEYS))
@@ -379,6 +435,7 @@ def test_a_bad_provider_or_a_missing_key_fails_before_anything_connects() -> Non
         "elevenlabs",
         "google",
         "openai",
+        "phonic",
         "resia",
         "rime",
         "xai",

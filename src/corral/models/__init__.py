@@ -43,6 +43,7 @@ from corral.models.access_probes import (
     GEMINI_LIVE_PROTOCOL,
     OPENAI_LIVE_PROTOCOL,
     OPENAI_REALTIME_PROTOCOL,
+    PHONIC_PROTOCOL,
     RIME_PRISM_PROTOCOL,
     SONIOX_TTS_PROTOCOL,
     XAI_STT_PROTOCOL,
@@ -312,6 +313,17 @@ VENDORS: dict[str, Vendor] = {
                 "corral.models.qwen:QwenRealtimeLLMService",
                 OPENAI_REALTIME_PROTOCOL,
                 base_url="wss://dashscope-intl.aliyuncs.com/api-ws/v1/realtime",
+            )
+        },
+    ),
+    "phonic": Vendor(
+        "phonic_api_key",
+        GetProbe("https://api.phonic.ai/v1/voices"),
+        s2s={
+            "realtime": S2sApi(
+                "corral.models.phonic:PhonicLLMService",
+                PHONIC_PROTOCOL,
+                base_url="wss://api.phonic.ai/v1/sts/ws",
             )
         },
     ),
