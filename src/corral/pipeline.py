@@ -13,7 +13,7 @@ from typing import Any
 from loguru import logger
 from openai.types.chat import ChatCompletionDeveloperMessageParam
 from opentelemetry.trace import Tracer
-from pipecat.adapters.schemas.function_schema import FunctionSchema
+from pipecat.adapters.llm.schemas.function_schema import FunctionSchema
 from pipecat.audio.turn.smart_turn.local_smart_turn_v3 import LocalSmartTurnAnalyzerV3
 from pipecat.audio.vad.silero import SileroVADAnalyzer
 from pipecat.audio.vad.vad_analyzer import VADAnalyzer, VADParams
