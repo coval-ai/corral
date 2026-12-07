@@ -54,6 +54,7 @@ def test_each_stack_resolves_to_its_vendors_with_our_endpointing() -> None:
     assert isinstance(reference.tts, ElevenLabsTTSService)
     assert vars(reference.stt._settings)["endpointing"] is False
     assert reference.stt._stt_ttfb_timeout == STT_FINALIZE_FALLBACK_SECS
+    assert reference.tts._pause_frame_processing is True
     assert vars(reference.llm._settings)["system_instruction"] == agent.system_prompt
     mixed = load_cascade_agent("default", *SONIOX_GEMINI)
     soniox = models.resolve(mixed.stack, mixed.system_prompt, settings)
@@ -62,6 +63,7 @@ def test_each_stack_resolves_to_its_vendors_with_our_endpointing() -> None:
     assert isinstance(soniox.llm, GoogleLLMService)
     assert isinstance(soniox.tts, SonioxTTSService)
     assert soniox.stt._vad_force_turn_endpoint is True
+    assert soniox.stt._agent_text_input_enabled() is False
     assert vars(soniox.llm._settings)["thinking"].thinking_budget == 0
 
 

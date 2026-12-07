@@ -23,7 +23,7 @@ import json
 import os
 import re
 from collections.abc import Mapping
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from typing import Any, Literal
 
 import httpx
@@ -200,6 +200,7 @@ class Service:
 
     path: str
     model_probe: AccessProbe | None = None
+    build_args: Mapping[str, object] = field(default_factory=dict)
 
 
 def _soniox_models(listing: object) -> set[str]:
@@ -299,6 +300,7 @@ VENDORS: dict[str, Vendor] = {
         tts=Service(
             "pipecat.services.elevenlabs.tts:ElevenLabsTTSService",
             ListedProbe("https://api.elevenlabs.io/v1/models", _eleven_models),
+            build_args={"pause_frame_processing": True},
         ),
         s2s={
             "realtime": S2sApi(
@@ -500,13 +502,13 @@ def supported(modality: Modality) -> list[str]:
     return sorted(name for name, vendor in VENDORS.items() if getattr(vendor, modality) is not None)
 
 
-def _resolve_vendor(modality: Modality, provider: str, settings: Settings) -> tuple[str, str]:
-    """The class path for this modality and the key that pays for it, or why not."""
+def _resolve_vendor(modality: Modality, provider: str, settings: Settings) -> tuple[Service, str]:
+    """The service for this modality and the key that pays for it, or why not."""
     vendor = VENDORS.get(provider)
     service = vendor.service(modality) if vendor else None
     if vendor is None or service is None:
         raise ValueError(f"no {modality} for {provider!r}; have {', '.join(supported(modality))}")
-    return service.path, _key(vendor, provider, settings)
+    return service, _key(vendor, provider, settings)
 
 
 def resolve_s2s(model: S2sModel, settings: Settings) -> tuple[S2sApi, str]:
@@ -566,19 +568,20 @@ def resolve(stack: Stack, system_prompt: str, settings: Settings) -> Services:
         return NativeService(
             model, reports_turn_end=api.reports_turn_end, waits_for_cue=api.waits_for_cue
         )
-    stt_path, stt_key = _resolve_vendor("stt", stack.stt.provider, settings)
-    llm_path, llm_key = _resolve_vendor("llm", stack.llm.provider, settings)
-    tts_path, tts_key = _resolve_vendor("tts", stack.tts.provider, settings)
+    stt, stt_key = _resolve_vendor("stt", stack.stt.provider, settings)
+    llm, llm_key = _resolve_vendor("llm", stack.llm.provider, settings)
+    tts, tts_key = _resolve_vendor("tts", stack.tts.provider, settings)
     return CascadeServices(
         stt=_build(
-            stt_path,
+            stt.path,
             stt_key,
             {"model": stack.stt.name, **stack.stt.options},
             IN_SAMPLE_RATE_HZ,
             stt_ttfb_timeout=STT_FINALIZE_FALLBACK_SECS,
+            **stt.build_args,
         ),
         llm=_build(
-            llm_path,
+            llm.path,
             llm_key,
             {
                 "model": stack.llm.name,
@@ -587,12 +590,14 @@ def resolve(stack: Stack, system_prompt: str, settings: Settings) -> Services:
                 **stack.llm.options,
             },
             None,
+            **llm.build_args,
         ),
         tts=_build(
-            tts_path,
+            tts.path,
             tts_key,
             {"model": stack.tts.name, "voice": stack.tts.voice, **stack.tts.options},
             OUT_SAMPLE_RATE_HZ,
+            **tts.build_args,
         ),
     )
 
