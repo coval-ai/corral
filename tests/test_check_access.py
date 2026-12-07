@@ -39,6 +39,7 @@ KEYS: dict[str, Any] = {
     "xai_api_key": "xa",
     "resia_api_key": "rs",
     "rime_api_key": "rm",
+    "alibaba_api_key": "al",
     "phonic_api_key": "ph",
 }
 ALL_KEYS = Settings(_env_file=None, **KEYS)

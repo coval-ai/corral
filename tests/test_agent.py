@@ -45,6 +45,7 @@ def test_a_native_model_is_a_stack_of_one() -> None:
         "elevenlabs/eleven_realtime_v1_mini",
         "elevenlabs/eleven_realtime_v1_max",
         "rime/prism",
+        "alibaba/qwen3.8-omni-flash-realtime",
         "phonic/phonic-1",
         "resia/resia-fullplex-1",
     ]

@@ -19,6 +19,7 @@ from pipecat.services.google.gemini_live.llm import GeminiLiveLLMService
 from pipecat.services.google.llm import GoogleLLMService
 from pipecat.services.openai.live.llm import OpenAILiveLLMService, ResponsesDelegation
 from pipecat.services.openai.llm import OpenAILLMService
+from pipecat.services.openai.realtime import events
 from pipecat.services.openai.realtime.llm import OpenAIRealtimeLLMService
 from pipecat.services.openai.responses.llm import OpenAIResponsesReasoningConfig
 from pipecat.services.soniox.stt import SonioxSTTService
@@ -31,9 +32,11 @@ from pipecat.services.xai.tts import XAITTSService
 from corral import models
 from corral.agent import load_cascade_agent, load_native_agent
 from corral.config import STT_FINALIZE_FALLBACK_SECS, Settings
+from corral.models import qwen as qwen_module
 from corral.models.access_probes import OPENAI_REALTIME_PROTOCOL
 from corral.models.eleven import ElevenRealtimeLLMService
 from corral.models.phonic import PhonicLLMService
+from corral.models.qwen import QwenRealtimeLLMService
 from corral.models.resia import ResiaLiveLLMService
 from corral.models.rime import RimePrismLLMService
 
@@ -49,6 +52,7 @@ KEYS: dict[str, Any] = {
     "xai_api_key": "xa",
     "resia_api_key": "rs",
     "rime_api_key": "rm",
+    "alibaba_api_key": "al",
     "phonic_api_key": "ph",
 }
 
@@ -255,6 +259,80 @@ async def test_eleven_sends_its_key_in_xi_api_key_not_bearer() -> None:
     assert connect.call_args.kwargs["additional_headers"] == {"xi-api-key": "el"}
 
 
+async def test_qwen_gets_its_session_flat_and_its_events_under_todays_names() -> None:
+    agent = load_native_agent("default", "alibaba/qwen3.8-omni-flash-realtime")
+    qwen = models.resolve(agent.stack, "x", Settings(_env_file=None, **KEYS))
+    assert isinstance(qwen, models.NativeService) and qwen.reports_turn_end
+    assert isinstance(qwen.model, QwenRealtimeLLMService)
+    service = cast(Any, qwen.model)
+    assert service.base_url == (
+        "wss://dashscope-intl.aliyuncs.com/api-ws/v1/realtime?model=qwen3.8-omni-flash-realtime"
+    )
+
+    async def events_from_qwen() -> Any:
+        yield json.dumps({"type": "response.audio.delta", "delta": "AA=="})
+        yield json.dumps(
+            {"type": qwen_module.CALLER_TRANSCRIPT_SO_FAR, "text": "My ", "stash": "na"}
+        )
+        yield json.dumps({"type": "response.done", "response": {}})
+
+    socket = MagicMock(send=AsyncMock(), __aiter__=lambda _self: events_from_qwen())
+    with (
+        patch("corral.models.qwen.websocket_connect", AsyncMock(return_value=socket)) as connect,
+        patch.object(service, "create_task"),
+        patch.object(service, "_receive_task_handler", MagicMock()),
+    ):
+        await service._connect()
+    assert connect.call_args.kwargs["additional_headers"] == {"Authorization": "Bearer al"}
+    received = [json.loads(event) async for event in service._websocket]
+    assert [event["type"] for event in received] == [
+        "response.output_audio.delta",
+        qwen_module.CALLER_TRANSCRIPT_SO_FAR,
+        "response.done",
+    ]
+    assert received[1]["delta"] == "My na"
+
+    tool = {"type": "function", "name": "lookup", "description": "d", "parameters": {}}
+    session = vars(service._settings)["session_properties"].model_copy(update={"tools": [tool]})
+    await service.send_client_event(events.SessionUpdateEvent(session=session))
+    await service.send_client_event(
+        events.ConversationItemTruncateEvent(item_id="i", content_index=0, audio_end_ms=1)
+    )
+    await service._send_user_audio(
+        InputAudioRawFrame(audio=b"\x00\x00", sample_rate=16000, num_channels=1)
+    )
+    await service.send_client_event(events.ResponseCreateEvent())
+    await service.send_client_event(events.ResponseCreateEvent())
+    update, audio, opening, later = (
+        json.loads(call.args[0]) for call in socket.send.call_args_list
+    )
+    assert opening == {"type": "response.create", "response": {"instructions": "x"}}
+    assert later == {"type": "response.create"}
+    assert (audio["type"], audio["audio"]) == ("input_audio_buffer.append", "AAA=")
+    assert update == {
+        "type": "session.update",
+        "session": {
+            "modalities": ["text", "audio"],
+            "input_audio_format": "pcm",
+            "output_audio_format": "pcm",
+            "instructions": "x",
+            "voice": "Jennifer",
+            "turn_detection": {
+                "type": "server_vad",
+                "threshold": 0.5,
+                "prefix_padding_ms": 300,
+                "silence_duration_ms": 500,
+            },
+            "tools": [
+                {
+                    "type": "function",
+                    "function": {"name": "lookup", "description": "d", "parameters": {}},
+                }
+            ],
+        },
+    }
+
+
 async def test_phonic_is_configured_like_its_coval_agent_and_plays_only_the_agents_turns() -> None:
     agent = load_native_agent("default", "phonic/phonic-1")
     phonic = models.resolve(agent.stack, "x", Settings(_env_file=None, **KEYS))
@@ -353,6 +431,7 @@ def test_a_bad_provider_or_a_missing_key_fails_before_anything_connects() -> Non
     with pytest.raises(RuntimeError, match="OPENAI_API_KEY is unset"):
         models.resolve(native.stack, "x", no_openai)
     assert models.supported("s2s") == [
+        "alibaba",
         "elevenlabs",
         "google",
         "openai",

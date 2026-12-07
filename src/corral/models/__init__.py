@@ -305,6 +305,17 @@ VENDORS: dict[str, Vendor] = {
             )
         },
     ),
+    "alibaba": Vendor(
+        "alibaba_api_key",
+        GetProbe("https://dashscope-intl.aliyuncs.com/compatible-mode/v1/models"),
+        s2s={
+            "realtime": S2sApi(
+                "corral.models.qwen:QwenRealtimeLLMService",
+                OPENAI_REALTIME_PROTOCOL,
+                base_url="wss://dashscope-intl.aliyuncs.com/api-ws/v1/realtime",
+            )
+        },
+    ),
     "phonic": Vendor(
         "phonic_api_key",
         GetProbe("https://api.phonic.ai/v1/voices"),
