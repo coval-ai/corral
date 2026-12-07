@@ -386,7 +386,7 @@ async def test_eleven_dropping_the_socket_makes_the_service_unusable() -> None:
         def __init__(self, error: Exception | None = None) -> None:
             self.error = error
 
-        def __aiter__(self) -> "Dead":
+        def __aiter__(self) -> Dead:
             return self
 
         async def __anext__(self) -> str:

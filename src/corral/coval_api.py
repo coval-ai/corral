@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import time
 from dataclasses import dataclass
 from typing import Any, Self
 
@@ -16,6 +17,8 @@ COVAL_API_BASE = "https://api.coval.dev/v1"
 WORKSPACE_HEADER = "X-Coval-Workspace-Id"
 TEST_CASE_ATTRIBUTE = "test_case"
 _TIMEOUT = httpx.Timeout(30.0, connect=10.0)
+RETRY_STATUSES = frozenset({429, 502, 503, 504})
+RETRY_WAITS_SECS = (1.0, 2.0, 4.0, 8.0)
 
 
 class SyncError(RuntimeError):
@@ -60,6 +63,29 @@ class CovalClient:
     def __exit__(self, *exc: object) -> None:
         self._client.close()
 
+    def _send(
+        self,
+        method: str,
+        path: str,
+        payload: dict[str, Any] | None = None,
+        params: dict[str, Any] | None = None,
+    ) -> httpx.Response:
+        """One request. A read that times out, can't connect or gets a gateway error is tried
+        again a few times. A write is sent once: a second POST could start a second run."""
+        waits = iter(RETRY_WAITS_SECS if method == "GET" else ())
+        while True:
+            try:
+                response = self._client.request(method, path, json=payload, params=params)
+            except httpx.TransportError as error:
+                wait = next(waits, None)
+                if wait is None:
+                    raise SyncError(f"{method} {path}: {error!r}") from None
+            else:
+                wait = next(waits, None) if response.status_code in RETRY_STATUSES else None
+                if wait is None:
+                    return response
+            time.sleep(wait)
+
     def _request(
         self,
         method: str,
@@ -67,7 +93,7 @@ class CovalClient:
         payload: dict[str, Any] | None = None,
         params: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
-        response = self._client.request(method, path, json=payload, params=params)
+        response = self._send(method, path, payload, params)
         if response.status_code == 409:
             raise NameTaken(f"{method} {path} -> 409: {response.text[:400]}")
         if response.status_code >= 400:
@@ -110,7 +136,7 @@ class CovalClient:
 
     def exists(self, path: str, item_id: str) -> bool:
         """Whether this workspace has the item. Coval answers 404 for one in another org."""
-        response = self._client.get(f"{path}/{item_id}")
+        response = self._send("GET", f"{path}/{item_id}")
         if response.status_code == 404:
             return False
         if response.status_code >= 400:
@@ -155,7 +181,7 @@ class CovalClient:
     def test_case_key(self, simulation_id: str) -> str | None:
         """The calling test case's ``test_case`` attribute, or None when it has none."""
         path = f"/simulations/{simulation_id}/attributes/{TEST_CASE_ATTRIBUTE}"
-        response = self._client.get(path)
+        response = self._send("GET", path)
         if response.status_code == 404:
             return None
         if response.status_code >= 400:

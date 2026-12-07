@@ -105,9 +105,7 @@ class _Mic(BaseInputTransport):
             self._device = None
         self._canceller.close()
 
-    def _listen(
-        self, loop: asyncio.AbstractEventLoop
-    ) -> Generator[None, bytes | array.array[int], None]:
+    def _listen(self, loop: asyncio.AbstractEventLoop) -> Generator[None, bytes | array.array[int]]:
         """Runs on miniaudio's thread: each capture buffer, cleaned, becomes a frame."""
         while True:
             audio = yield
@@ -158,7 +156,7 @@ class _Speakers(BaseOutputTransport):
         await asyncio.to_thread(self._playout.write, frame.audio)
         return True
 
-    def _play(self, playout: Playout) -> Generator[bytes, int, None]:
+    def _play(self, playout: Playout) -> Generator[bytes, int]:
         """Runs on miniaudio's thread: hands over as many frames as the speakers ask for."""
         frames = yield b""
         while True:
