@@ -66,8 +66,8 @@ def beta_session(session: events.SessionProperties) -> dict[str, Any]:
     """The session the way Qwen reads it."""
     update: dict[str, Any] = {
         "modalities": ["text", "audio"],
-        "input_audio_format": "pcm16",
-        "output_audio_format": "pcm24",
+        "input_audio_format": "pcm",
+        "output_audio_format": "pcm",
     }
     if session.instructions is not None:
         update["instructions"] = session.instructions

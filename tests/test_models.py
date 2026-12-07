@@ -308,8 +308,8 @@ async def test_qwen_gets_its_session_flat_and_its_events_under_todays_names() ->
         "type": "session.update",
         "session": {
             "modalities": ["text", "audio"],
-            "input_audio_format": "pcm16",
-            "output_audio_format": "pcm24",
+            "input_audio_format": "pcm",
+            "output_audio_format": "pcm",
             "instructions": "x",
             "voice": "Jennifer",
             "turn_detection": {
