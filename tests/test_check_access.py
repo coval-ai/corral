@@ -39,6 +39,7 @@ KEYS: dict[str, Any] = {
     "xai_api_key": "xa",
     "resia_api_key": "rs",
     "rime_api_key": "rm",
+    "phonic_api_key": "ph",
 }
 ALL_KEYS = Settings(_env_file=None, **KEYS)
 OK = httpx.MockTransport(lambda _request: httpx.Response(200))
@@ -343,6 +344,8 @@ async def test_the_report_skips_vendors_without_a_key_and_fails_on_any_problem(
             yield FakeSocket({"type": "error", "error": {"message": "retired"}})
         elif "live/sessions" in url:
             yield FakeSocket({"type": "session.started"})
+        elif "phonic" in url:
+            yield FakeSocket({"type": "ready_to_start_conversation"})
         elif "listen" in url:
             yield FakeSocket()
         elif "tts-websocket" in url:
@@ -389,6 +392,8 @@ async def test_a_clean_report_exits_zero(
             yield FakeSocket({"type": "audio.delta", "delta": "AAAA"})
         elif "live/sessions" in url:
             yield FakeSocket({"type": "session.started"})
+        elif "phonic" in url:
+            yield FakeSocket({"type": "ready_to_start_conversation"})
         elif "listen" in url:
             yield FakeSocket()
         elif "tts-websocket" in url:

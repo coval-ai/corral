@@ -52,6 +52,7 @@
     }
   },
   { "provider": "rime", "name": "prism", "options": { "voice": "astra" } },
+  { "provider": "phonic", "name": "phonic-1", "options": { "voice_id": "grant", "intelligence_level": "high" } },
   {
     "provider": "resia",
     "name": "resia-fullplex-1",
