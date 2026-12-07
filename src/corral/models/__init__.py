@@ -295,7 +295,7 @@ VENDORS: dict[str, Vendor] = {
     ),
     "rime": Vendor(
         "rime_api_key",
-        None,
+        KeyTakenProbe("https://prism.api.rime.ai/v1/realtime", 400),
         s2s={
             "realtime": S2sApi(
                 "corral.models.rime:RimePrismLLMService",

@@ -83,7 +83,7 @@ ELEVEN_LISTING = [{"model_id": "eleven_flash_v2"}, {"model_id": "eleven_v3"}]
 
 def vendors_answer(request: httpx.Request) -> httpx.Response:
     """Every key GET and model GET is fine, and the two listings hold corral's models."""
-    if request.url.host == "api.resia.ai":
+    if request.url.host in ("api.resia.ai", "prism.api.rime.ai"):
         return httpx.Response(400)
     if request.url.host == "api.soniox.com" and request.url.path == "/v1/models":
         return httpx.Response(200, json=SONIOX_LISTING)
@@ -400,5 +400,4 @@ async def test_a_clean_report_exits_zero(
     lines = capsys.readouterr().out.splitlines()
     assert not any("failed" in line for line in lines)
     models = sum(len(getattr(catalog(), m)) for m in ("stt", "llm", "tts", "s2s"))
-    checked = sum(vendor.key_probe is not None for vendor in VENDORS.values())
-    assert sum(line.endswith(" ok") for line in lines) == 1 + checked + models
+    assert sum(line.endswith(" ok") for line in lines) == 1 + len(VENDORS) + models

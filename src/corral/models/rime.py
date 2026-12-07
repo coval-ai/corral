@@ -25,5 +25,7 @@ class RimePrismLLMService(RimeRealtimeLLMService):
 
     async def cleanup(self) -> None:
         parent: Any = super()
-        await parent.cleanup()
-        await self._corral_client.close()
+        try:
+            await parent.cleanup()
+        finally:
+            await self._corral_client.close()

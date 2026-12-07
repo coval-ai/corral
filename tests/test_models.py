@@ -302,7 +302,8 @@ def test_every_vendor_check_sends_its_key_the_way_that_vendor_wants() -> None:
 
     def record(request: httpx.Request) -> httpx.Response:
         seen[request.url.host] = request
-        return httpx.Response(400 if request.url.host == "api.resia.ai" else 200)
+        taken = request.url.host in ("api.resia.ai", "prism.api.rime.ai")
+        return httpx.Response(400 if taken else 200)
 
     settings = Settings(_env_file=None, **KEYS)
     for provider in models.VENDORS:
@@ -314,6 +315,7 @@ def test_every_vendor_check_sends_its_key_the_way_that_vendor_wants() -> None:
     assert seen["generativelanguage.googleapis.com"].headers["x-goog-api-key"] == "gm"
     assert seen["api.x.ai"].headers["Authorization"] == "Bearer xa"
     assert seen["api.resia.ai"].headers["Authorization"] == "Bearer rs"
+    assert seen["prism.api.rime.ai"].headers["Authorization"] == "Bearer rm"
     assert all(request.method == "GET" and not request.url.query for request in seen.values())
 
 
