@@ -73,6 +73,3 @@ addopts = "-ra --strict-markers --disable-socket --allow-unix-socket --allow-hos
 filterwarnings = [
     "error",
 ]
-
-[tool.hatch.metadata]
-allow-direct-references = true

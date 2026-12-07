@@ -67,6 +67,12 @@ def test_each_stack_resolves_to_its_vendors_with_our_endpointing() -> None:
     assert vars(soniox.llm._settings)["thinking"].thinking_budget == 0
 
 
+def test_no_soniox_stt_row_sends_the_bots_replies_to_soniox() -> None:
+    rows = [row for row in models.catalog().stt if row.provider == "soniox"]
+    assert rows
+    assert all(row.options.get("enable_agent_text_input") is False for row in rows)
+
+
 def test_the_xai_cascade_runs_on_xai_alone_with_our_silence_window() -> None:
     agent = load_cascade_agent("default", *XAI)
     services = models.resolve(agent.stack, agent.system_prompt, Settings(_env_file=None, **KEYS))
