@@ -18,27 +18,6 @@
       "stacks": ["s2s", "cascades"],
       "size": "sample 1",
       "personas": "all"
-    },
-    {
-      "scenario": "workflow-bank.v1",
-      "stacks": ["s2s"],
-      "size": "full",
-      "personas": "all",
-      "collected_in": "workflow-bank.v1"
-    },
-    {
-      "scenario": "interruption-backchannel.v1",
-      "stacks": ["s2s"],
-      "size": "sample 1",
-      "personas": "default",
-      "collected_in": "workflow-bank.v1"
-    },
-    {
-      "scenario": "interruption-yield.v1",
-      "stacks": ["s2s"],
-      "size": "sample 1",
-      "personas": "default",
-      "collected_in": "workflow-bank.v1"
     }
   ]
 }
