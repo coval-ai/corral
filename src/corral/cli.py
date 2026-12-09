@@ -324,6 +324,7 @@ def build_parser(settings: Settings | None = None) -> argparse.ArgumentParser:
         "metrics": [],
         "prompt_from": None,
         "collected_in": None,
+        "scenario_path": None,
     }
     agent = argparse.ArgumentParser(add_help=False)
     for modality, ids in offered.items():

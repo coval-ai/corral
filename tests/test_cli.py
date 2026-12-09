@@ -237,6 +237,7 @@ def test_each_mode_only_takes_its_own_flags(capsys: pytest.CaptureFixture[str]) 
     assert parser.parse_args(["check-access"]).mode == "check-access"
     menu = parser.parse_args([])
     assert menu.mode is None and menu.smoke is False and menu.stt == "deepgram/nova-3"
+    assert menu.scenario_path is None
 
 
 def test_the_help_lists_the_modes_then_every_flag_and_model() -> None:
