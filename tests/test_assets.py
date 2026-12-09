@@ -162,6 +162,10 @@ def _session(instructions: str) -> str:
         ),
         ({"metadata": {"initialization_json": f"[{_session('First frame.')}]"}}, "First frame."),
         ({"metadata": {"gemini_realtime_instructions": "Gemini prompt."}}, "Gemini prompt."),
+        (
+            {"metadata": {"initialization_json": json.dumps({"system_prompt": " Top level. "})}},
+            "Top level.",
+        ),
         ({"metadata": {"initialization_json": "{not json"}}, None),
         ({"metadata": {}}, None),
         ({}, None),
