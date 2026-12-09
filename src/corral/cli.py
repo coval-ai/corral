@@ -559,7 +559,12 @@ def main() -> None:
             test_cases=args.test_cases,
             repeats=args.repeats,
         )
-        request = replace(request, workspace_source=assets.source)
+        request = replace(
+            request,
+            workspace_source=assets.source,
+            assets=args.assets,
+            persona_names=assets.persona_names,
+        )
     elif mode is BENCHMARK:
         try:
             named = require_suite(scenario).with_personas(args.personas)

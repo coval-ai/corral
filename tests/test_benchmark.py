@@ -20,7 +20,7 @@ from pipecat.pipeline.worker import PipelineParams, PipelineWorker
 from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
 
 from corral import benchmark
-from corral.agent import load_cascade_agent, load_native_agent
+from corral.agent import Agent, load_cascade_agent, load_native_agent
 from corral.assets import resolve
 from corral.config import Settings
 from corral.coval_api import CovalClient
@@ -168,6 +168,34 @@ async def test_each_persona_gets_its_own_run_and_each_simulation_is_handled_once
     assert handled == [("P1", "R1-S1"), ("P2", "R2-S1")]
     assert [outcome.run["status"] for outcome in outcomes] == ["COMPLETED", "COMPLETED"]
     assert all(outcome.succeeded for outcome in outcomes)
+
+
+async def test_a_run_from_the_assets_hands_each_call_its_persona_by_name() -> None:
+    handled: list[tuple[str, str]] = []
+
+    async def handler(persona: str, simulation_id: str) -> None:
+        handled.append((persona, simulation_id))
+
+    request = benchmark.RunRequest(
+        Suite(test_set="TS", personas=["P-low", "P-clean"]),
+        None,
+        sample=1,
+        assets="workflow-bank.v1",
+        persona_names=("low", "clean"),
+    )
+    with (
+        patch.object(
+            benchmark, "sync_suite", return_value=SuiteIds("TS", ["P-low", "P-clean"], [])
+        ),
+        patch.object(benchmark, "sync_target", return_value="A"),
+        patch.object(benchmark, "POLL_SECS", 0),
+    ):
+        agent = load_cascade_agent("default", *REFERENCE)
+        outcomes = await benchmark.run_suite(
+            cast(CovalClient, _Coval()), agent, request, "W1", handler
+        )
+    assert handled == [("low", "R1-S1"), ("clean", "R2-S1")]
+    assert [outcome.persona for outcome in outcomes] == ["P-low", "P-clean"]
 
 
 class _Known(_Coval):
@@ -458,28 +486,54 @@ def _collector(requests: list[httpx.Request], status: int) -> Any:
     )
 
 
-async def test_a_native_call_on_an_assets_test_set_is_posted_for_collection() -> None:
+class _Simulations:
+    def get_simulation(self, simulation_id: str) -> dict[str, Any]:
+        return {"simulation_id": simulation_id, "test_case_id": "TC2"}
+
+
+def _assets_request(assets: str | None = "bank.v1") -> benchmark.RunRequest:
+    suite = Suite(test_set="TS", personas=["P1"], test_case_ids={"email-1": "TC1", "wire-2": "TC2"})
+    return benchmark.RunRequest(suite, None, sample=1, assets=assets)
+
+
+async def _post(
+    agent: Agent, simulation_id: str, test_case: str | None, assets: str | None = "bank.v1"
+) -> None:
+    await benchmark.post_simulation(
+        COLLECTING,
+        cast(CovalClient, _Simulations()),
+        agent,
+        _assets_request(assets),
+        "calm",
+        simulation_id,
+        test_case,
+    )
+
+
+async def test_a_native_call_from_the_assets_is_posted_for_collection() -> None:
     requests: list[httpx.Request] = []
     agent = load_native_agent("default", "openai/gpt-realtime-2.1")
 
     with _collector(requests, 204):
-        await benchmark.post_simulation(COLLECTING, agent, "bank.v1", "calm", "S1", "email-1")
+        await _post(agent, "S1", "email-1")
+        await _post(agent, "S2", None)
 
-    (request,) = requests
-    body = json.loads(request.content)
-    assert datetime.fromisoformat(body.pop("started_at")).utcoffset() is not None
-    assert (str(request.url), request.headers["authorization"], body) == (
-        "https://collect.test/simulations",
-        "Bearer key-1",
-        {
-            "simulation_id": "S1",
-            "provider": "openai",
-            "model": "gpt-realtime-2.1",
-            "test_set": "bank.v1",
-            "test_case": "email-1",
-            "persona": "calm",
-        },
-    )
+    bodies = [json.loads(request.content) for request in requests]
+    for body in bodies:
+        assert datetime.fromisoformat(body.pop("started_at")).utcoffset() is not None
+    posted = {
+        "provider": "openai",
+        "model": "gpt-realtime-2.1",
+        "test_set": "bank.v1",
+        "persona": "calm",
+    }
+    assert [(str(r.url), r.headers["authorization"]) for r in requests] == [
+        ("https://collect.test/simulations", "Bearer key-1")
+    ] * 2
+    assert bodies == [
+        {"simulation_id": "S1", "test_case": "email-1", **posted},
+        {"simulation_id": "S2", "test_case": "wire-2", **posted},
+    ]
 
 
 async def test_a_refused_post_does_not_fail_the_call_and_only_native_assets_calls_post() -> None:
@@ -488,8 +542,8 @@ async def test_a_refused_post_does_not_fail_the_call_and_only_native_assets_call
     native = load_native_agent("default", "openai/gpt-realtime-2.1")
 
     with _collector(requests, 503):
-        await benchmark.post_simulation(COLLECTING, native, "bank.v1", "calm", "S1", "email-1")
-        await benchmark.post_simulation(COLLECTING, cascade, "bank.v1", "calm", "S2", "email-1")
-        await benchmark.post_simulation(COLLECTING, native, None, "calm", "S3", "email-1")
+        await _post(native, "S1", "email-1")
+        await _post(cascade, "S2", "email-1")
+        await _post(native, "S3", "email-1", assets=None)
 
     assert [json.loads(request.content)["simulation_id"] for request in requests] == ["S1"]
