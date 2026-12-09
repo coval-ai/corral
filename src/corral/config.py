@@ -51,6 +51,8 @@ class Settings(BaseSettings):
     corral_workspace_id: str | None = None
     corral_assets_uri: str | None = None
     corral_models_uri: str | None = None
+    corral_simulations_url: str | None = None
+    corral_simulations_key: SecretStr | None = None
 
 
 @functools.lru_cache(maxsize=1)

@@ -178,6 +178,9 @@ class CovalClient:
     def list_simulations(self, run_id: str) -> list[dict[str, Any]]:
         return self.list_all("/simulations", "simulations", {"filter": f'run_id="{run_id}"'})
 
+    def get_simulation(self, simulation_id: str) -> dict[str, Any]:
+        return _unwrap(self._request("GET", f"/simulations/{simulation_id}"), "simulation")
+
     def test_case_key(self, simulation_id: str) -> str | None:
         """The calling test case's ``test_case`` attribute, or None when it has none."""
         path = f"/simulations/{simulation_id}/attributes/{TEST_CASE_ATTRIBUTE}"

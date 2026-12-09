@@ -327,6 +327,23 @@ def test_an_asset_run_takes_the_prompt_and_tools_files_its_entry_lists(tmp_path:
     assert "tools_file" not in repr(run)
 
 
+def test_an_asset_run_names_its_personas_in_the_order_the_suite_runs_them(tmp_path: Path) -> None:
+    manifest = json.loads(json.dumps(MANIFEST))
+    manifest["workflow-bank"]["v1"]["agents"] = AGENTS
+    path = tmp_path / "map.json"
+    path.write_text(json.dumps(manifest))
+    run = load_asset_run(
+        "workflow-bank.v1",
+        personas=["low", "clean"],
+        metrics=[],
+        model_id="openai/gpt-realtime-2",
+        prompt_from=None,
+        settings=Settings(corral_assets_uri=str(path)),
+        client=FakeCoval({"A-rt2": {"metadata": {"initialization_json": _session("RT2.")}}}),
+    )
+    assert (run.suite.personas, run.persona_names) == (["P-low", "P-clean"], ("low", "clean"))
+
+
 def test_an_asset_run_without_files_borrows_a_prompt_and_has_no_tools(tmp_path: Path) -> None:
     run, _ = _asset_run(tmp_path, "openai/gpt-realtime-2")
     assert run.tools_file is None

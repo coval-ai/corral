@@ -10,10 +10,11 @@ import json
 from collections import Counter
 from collections.abc import Callable, Coroutine
 from dataclasses import dataclass, field, replace
-from datetime import date
+from datetime import UTC, date, datetime
 from functools import partial
 from typing import Any
 
+import httpx
 from coval_agent_sdk import AudioConnection, CovalVoiceClient
 from coval_agent_sdk.errors import CovalError
 from loguru import logger
@@ -26,6 +27,7 @@ from corral.coval_api import (
     TERMINAL_STATUSES,
     CovalClient,
     CovalTarget,
+    SyncError,
     is_terminal,
     launch_body,
     results_lines,
@@ -34,6 +36,7 @@ from corral.coval_api import (
     sync_target,
 )
 from corral.coval_sdk import CovalSdkTransport
+from corral.models import Native
 from corral.observer import tracing
 from corral.pipeline import build_call
 from corral.scenarios import Suite, confirm_test_cases, persona_name
@@ -53,7 +56,8 @@ class RunRequest:
     ``workspace_source`` names where the workspace came from when it wasn't coval.json or .env.
     ``wait`` keeps the process up until Coval has scored the run; off, it exits once the
     calls are over and leaves the scoring to Coval. ``test_cases`` runs just the ones named,
-    in place of a sample, and each test case that runs does so ``repeats`` times."""
+    in place of a sample, and each test case that runs does so ``repeats`` times. A run from
+    the assets says which in ``assets`` and names the suite's personas in ``persona_names``."""
 
     suite: Suite
     workspace_id: str | None
@@ -63,6 +67,8 @@ class RunRequest:
     wait: bool = True
     test_cases: tuple[str, ...] = ()
     repeats: int = 1
+    assets: str | None = None
+    persona_names: tuple[str, ...] = ()
 
 
 def run_request(
@@ -146,11 +152,56 @@ async def pick_workspace(
     return choice.workspace_id
 
 
+async def post_simulation(
+    settings: Settings,
+    coval: CovalClient,
+    agent: Agent,
+    request: RunRequest,
+    persona: str,
+    simulation_id: str,
+    test_case: str | None,
+) -> None:
+    """Tell CORRAL_SIMULATIONS_URL a call has started, so its scores can be collected later.
+
+    Only a native model run from the assets is posted, and a failed post never fails the call.
+    A test case with no name of its own is named from the assets.
+    """
+    url = settings.corral_simulations_url
+    key = settings.corral_simulations_key
+    if not (url and key and request.assets and isinstance(agent.stack, Native)):
+        return
+    try:
+        if test_case is None:
+            simulation = await asyncio.to_thread(coval.get_simulation, simulation_id)
+            names = {case_id: name for name, case_id in request.suite.test_case_ids.items()}
+            test_case = names.get(str(simulation.get("test_case_id")))
+        if test_case is None:
+            logger.warning(f"Call {simulation_id} wasn't posted for collection: no test case name")
+            return
+        body = {
+            "simulation_id": simulation_id,
+            "provider": agent.stack.s2s.provider,
+            "model": agent.stack.s2s.name,
+            "test_set": request.assets,
+            "test_case": test_case,
+            "persona": persona,
+            "started_at": datetime.now(UTC).isoformat(),
+        }
+        headers = {"Authorization": f"Bearer {key.get_secret_value()}"}
+        async with httpx.AsyncClient(timeout=3) as client:
+            response = await client.post(url, json=body, headers=headers)
+            response.raise_for_status()
+    except (httpx.HTTPError, httpx.InvalidURL, SyncError, ValueError) as error:
+        logger.warning(f"Call {simulation_id} wasn't posted for collection: {error}")
+
+
 async def handle_simulation(
     sdk: CovalVoiceClient,
     coval: CovalClient,
     agent: Agent,
     settings: Settings,
+    request: RunRequest,
+    persona: str,
     simulation_id: str,
 ) -> None:
     """One call: build the pipeline, join the relay, run until Coval hangs up.
@@ -161,6 +212,7 @@ async def handle_simulation(
     """
     test_case = await asyncio.to_thread(coval.test_case_key, simulation_id)
     logger.info(f"Call {simulation_id} started on {agent.slug}, test case {test_case}")
+    await post_simulation(settings, coval, agent, request, persona, simulation_id, test_case)
     transport = CovalSdkTransport()
     async with tracing(settings, simulation_id) as tracer:
         call = await build_call(
@@ -284,9 +336,10 @@ async def run_suite(
     agent: Agent,
     request: RunRequest,
     workspace_id: str,
-    handler: SimulationHandler,
+    handler: Callable[[str, str], Coroutine[Any, Any, None]],
 ) -> list[Outcome]:
-    """Sync the suite and the agent record, then run each persona in turn."""
+    """Sync the suite and the agent record, then run each persona in turn. ``handler`` takes
+    the persona calling, then the simulation id."""
     await confirm_test_cases(agent.scenario, list(request.suite.keyed_test_cases()))
     ids = await asyncio.to_thread(sync_suite, coval, request.suite)
     definition = CovalTarget(agent.slug, ids.test_set_id, workspace_id)
@@ -298,7 +351,10 @@ async def run_suite(
         raise ValueError(f"no test case {', '.join(unknown)} in the suite; it has {have}")
     test_set = await asyncio.to_thread(coval.get_test_set, ids.test_set_id)
     outcomes = []
-    for persona, persona_id in zip(request.suite.personas, ids.persona_ids, strict=True):
+    names = request.persona_names or [persona_name(p) for p in request.suite.personas]
+    for persona, persona_id, name in zip(
+        request.suite.personas, ids.persona_ids, names, strict=True
+    ):
         body = launch_body(
             agent_id,
             persona_id,
@@ -313,7 +369,7 @@ async def run_suite(
         )
         run = await asyncio.to_thread(coval.launch_run, body)
         logger.info(f"Run {run_id_of(run)} launched on agent {agent_id}: {run.get('status')}")
-        outcome = await await_run(coval, run, handler, wait=request.wait)
+        outcome = await await_run(coval, run, partial(handler, name), wait=request.wait)
         outcomes.append(replace(outcome, persona=persona_name(persona)))
     return outcomes
 
@@ -369,7 +425,7 @@ async def run(agent: Agent, request: RunRequest, *, as_json: bool = False) -> in
         sdk = CovalVoiceClient(
             api_key=api_key, api_base_url=settings.coval_api_base, workspace_id=workspace_id
         )
-        handler = partial(handle_simulation, sdk, coval, agent, settings)
+        handler = partial(handle_simulation, sdk, coval, agent, settings, request)
         outcomes = await run_suite(coval, agent, request, workspace_id, handler)
         document = await report(coval, agent, outcomes) if as_json else None
     if document is not None:

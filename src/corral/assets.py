@@ -249,11 +249,12 @@ class AgentReader(Protocol):
 @dataclass(frozen=True)
 class AssetRun:
     """A run straight from the assets: the suite in id form, the system prompt and, when the
-    entry lists them, the tools."""
+    entry lists them, the tools. ``persona_names`` names the suite's personas, in its order."""
 
     suite: Suite
     system_prompt: str
     source: str
+    persona_names: tuple[str, ...]
     tools_file: bytes | None = field(default=None, repr=False)
 
 
@@ -278,11 +279,14 @@ def load_asset_run(
     suite = resolve(Suite(assets=name, personas=personas, metrics=metrics), manifest, uri)
     entry = _entry(name, manifest, uri)
     source = f"{uri} ({name})"
+    named = {persona.id: persona_name for persona_name, persona in entry.personas.items()}
+    persona_names = tuple(named[str(persona_id)] for persona_id in suite.personas)
     if entry.system_prompt_uri and entry.tools_uri:
         if prompt_from:
             raise AssetsError(f"assets {name} has its own prompt file; drop --prompt-from")
         system_prompt = _prompt_file(reader, entry.system_prompt_uri)
-        return AssetRun(suite, system_prompt, source, _tools_file(reader, entry.tools_uri))
+        tools_file = _tools_file(reader, entry.tools_uri)
+        return AssetRun(suite, system_prompt, source, persona_names, tools_file)
     if entry.system_prompt_uri or entry.tools_uri:
         raise AssetsError(
             f"assets {name} in {uri} lists only one of system_prompt_uri and tools_uri; "
@@ -298,7 +302,7 @@ def load_asset_run(
     prompt = agent_prompt(client.get_agent(agent.id))
     if not prompt:
         raise AssetsError(f"agent {wanted} ({agent.id}) has no system prompt saved in Coval")
-    return AssetRun(suite, prompt, source)
+    return AssetRun(suite, prompt, source, persona_names)
 
 
 def _prompt_file(reader: AssetReader, uri: str) -> str:
