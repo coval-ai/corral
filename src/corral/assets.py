@@ -323,7 +323,8 @@ def _tools_file(reader: AssetReader, uri: str) -> bytes:
 
 def agent_prompt(agent: dict[str, Any]) -> str | None:
     """The system prompt saved on a Coval agent: Gemini Live keeps it in its own field, the
-    websocket agents in the session.update they send first."""
+    websocket agents in the first message they send, as ``session.instructions`` or a
+    top-level ``system_prompt``."""
     metadata = agent.get("metadata") or {}
     gemini = metadata.get("gemini_realtime_instructions")
     if isinstance(gemini, str) and gemini.strip():
@@ -338,4 +339,6 @@ def agent_prompt(agent: dict[str, Any]) -> str | None:
         init = init[0] if init else None
     session = init.get("session") if isinstance(init, dict) else None
     instructions = session.get("instructions") if isinstance(session, dict) else None
+    if instructions is None and isinstance(init, dict):
+        instructions = init.get("system_prompt")
     return instructions.strip() if isinstance(instructions, str) and instructions.strip() else None
