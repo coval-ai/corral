@@ -423,10 +423,12 @@ def test_a_bad_provider_or_a_missing_key_fails_before_anything_connects() -> Non
     bad = dataclasses.replace(agent.stack, tts=nope)
     with pytest.raises(ValueError, match="no tts for 'nope'; have elevenlabs, soniox, xai"):
         models.resolve(bad, agent.system_prompt, Settings(_env_file=None, **KEYS))
-    unpaid = Settings(_env_file=None, **{**KEYS, "soniox_api_key": None})
+    values: dict[str, Any] = {**KEYS, "soniox_api_key": None}
+    unpaid = Settings(_env_file=None, **values)
     with pytest.raises(RuntimeError, match="SONIOX_API_KEY is unset"):
         models.resolve(load_cascade_agent("default", *SONIOX_GEMINI).stack, "x", unpaid)
-    no_openai = Settings(_env_file=None, **{**KEYS, "openai_api_key": None})
+    values: dict[str, Any] = {**KEYS, "openai_api_key": None}
+    no_openai = Settings(_env_file=None, **values)
     native = load_native_agent("default", "openai/gpt-realtime-2.1")
     with pytest.raises(RuntimeError, match="OPENAI_API_KEY is unset"):
         models.resolve(native.stack, "x", no_openai)
@@ -474,7 +476,8 @@ def test_a_vendor_problem_is_the_status_the_unset_key_or_the_network() -> None:
 
     unreachable = models.vendor_problem("openai", settings, httpx.MockTransport(down))
     assert unreachable == "openai is unreachable: no route"
-    unpaid = Settings(_env_file=None, **{**KEYS, "gemini_api_key": ""})
+    values: dict[str, Any] = {**KEYS, "gemini_api_key": ""}
+    unpaid = Settings(_env_file=None, **values)
     assert models.vendor_problem("google", unpaid, denied) == "GEMINI_API_KEY is unset"
 
 

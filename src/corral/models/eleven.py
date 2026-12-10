@@ -28,7 +28,7 @@ WEBRTC_ONLY_EVENTS = (
     "output_audio_buffer.cleared",
 )
 for _kind in WEBRTC_ONLY_EVENTS:
-    events._server_event_types.setdefault(_kind, events.ServerEvent)
+    events._server_event_types.setdefault(_kind, events.ServerEvent)  # ty: ignore[no-matching-overload]
 
 
 class ElevenRealtimeLLMService(OpenAIRealtimeLLMService):

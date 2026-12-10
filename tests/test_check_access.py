@@ -354,7 +354,9 @@ async def test_the_report_skips_vendors_without_a_key_and_fails_on_any_problem(
         else:
             yield FakeSocket({"type": "session.created"})
 
-    settings = Settings(_env_file=None, **{**KEYS, "soniox_api_key": None})
+    values: dict[str, Any] = {**KEYS, "soniox_api_key": None}
+
+    settings = Settings(_env_file=None, **values)
     transports = Transports(http=httpx.MockTransport(keys), connect=connect)
     assert await check_access.run(settings, transports) == 1
     lines = capsys.readouterr().out.splitlines()

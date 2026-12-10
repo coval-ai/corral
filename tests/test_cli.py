@@ -64,7 +64,8 @@ def test_each_role_lists_its_models_and_enter_takes_the_first(
 def test_only_models_with_a_key_are_offered(
     capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    no_deepgram = Settings(_env_file=None, **{**KEYS, "deepgram_api_key": None})
+    values: dict[str, Any] = {**KEYS, "deepgram_api_key": None}
+    no_deepgram = Settings(_env_file=None, **values)
     prompts: list[str] = []
 
     def read(prompt: str) -> str:
@@ -91,7 +92,7 @@ def test_only_models_with_a_key_are_offered(
 
 
 def test_no_key_for_a_modality_says_which_to_set() -> None:
-    unset = {"openai_api_key": None, "gemini_api_key": None, "xai_api_key": None}
+    unset: dict[str, Any] = {"openai_api_key": None, "gemini_api_key": None, "xai_api_key": None}
     none = Settings(_env_file=None, **{**KEYS, **unset})
     with pytest.raises(SystemExit, match="set one of GEMINI_API_KEY, OPENAI_API_KEY, XAI_API_KEY"):
         choose_model("llm", read=lambda _prompt: "", settings=none, check=answers_fine)
@@ -141,7 +142,8 @@ def test_the_mode_menu_says_what_each_mode_still_needs(
     assert benchmark.startswith("2. benchmark") and "(needs" not in benchmark
     assert check_access.startswith("3. check-access") and "(needs" not in check_access
     assert "4." not in "\n".join(rest)
-    no_coval = Settings(_env_file=None, **{**KEYS, "coval_api_key": None})
+    values: dict[str, Any] = {**KEYS, "coval_api_key": None}
+    no_coval = Settings(_env_file=None, **values)
     choose_mode(read=lambda _prompt: "1", settings=no_coval)
     _, _, benchmark, *_ = capsys.readouterr().out.splitlines()
     assert benchmark.endswith("(needs: COVAL_API_KEY in .env)")
@@ -267,11 +269,16 @@ def test_a_native_model_is_a_stack_of_its_own_at_the_menu_and_on_the_flags(
     answers = iter(["", "", "2", ""])
     cascade = choose_agent("default", lambda _prompt: next(answers), ALL_KEYS, answers_fine)
     assert cascade.slug == "deepgram-nova-3--google-gemini-2.5-flash--elevenlabs-eleven-flash-v2"
-    no_openai = Settings(_env_file=None, **{**KEYS, "openai_api_key": None})
+    values: dict[str, Any] = {**KEYS, "openai_api_key": None}
+    no_openai = Settings(_env_file=None, **values)
     answers = iter(["2", ""])
     other = choose_agent("default", lambda _prompt: next(answers), no_openai, answers_fine)
     assert other.slug == "google-gemini-3.8-live"
-    no_native = {"openai_api_key": None, "gemini_api_key": None, "elevenlabs_api_key": None}
+    no_native: dict[str, Any] = {
+        "openai_api_key": None,
+        "gemini_api_key": None,
+        "elevenlabs_api_key": None,
+    }
     assert offered_models("s2s", Settings(_env_file=None, **{**KEYS, **no_native})) == []
 
     parser = build_parser(ALL_KEYS)
