@@ -39,7 +39,7 @@ class _Input(BaseInputTransport):
         await self.set_transport_ready(frame)
 
     async def cleanup(self) -> None:
-        await super().cleanup()  # type: ignore[no-untyped-call]
+        await super().cleanup()
         if self._reader is not None:
             await self.cancel_task(self._reader)
             self._reader = None

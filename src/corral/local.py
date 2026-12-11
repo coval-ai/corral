@@ -82,7 +82,7 @@ class _Mic(BaseInputTransport):
         self._canceller = canceller
         self._device: miniaudio.CaptureDevice | None = None
 
-    async def setup(self, setup: FrameProcessorSetup) -> None:  # type: ignore[override]
+    async def setup(self, setup: FrameProcessorSetup) -> None:
         await super().setup(setup)
         self._device = miniaudio.CaptureDevice(
             nchannels=self._params.audio_in_channels,
@@ -99,7 +99,7 @@ class _Mic(BaseInputTransport):
             await self.set_transport_ready(frame)
 
     async def cleanup(self) -> None:
-        await super().cleanup()  # type: ignore[no-untyped-call]
+        await super().cleanup()
         if self._device is not None:
             close_device(self._device)
             self._device = None
@@ -124,7 +124,7 @@ class _Speakers(BaseOutputTransport):
         self._device: miniaudio.PlaybackDevice | None = None
         self._playout: Playout | None = None
 
-    async def setup(self, setup: FrameProcessorSetup) -> None:  # type: ignore[override]
+    async def setup(self, setup: FrameProcessorSetup) -> None:
         await super().setup(setup)
         channels = self._params.audio_out_channels
         self._device = miniaudio.PlaybackDevice(
@@ -141,7 +141,7 @@ class _Speakers(BaseOutputTransport):
             await self.set_transport_ready(frame)
 
     async def cleanup(self) -> None:
-        await super().cleanup()  # type: ignore[no-untyped-call]
+        await super().cleanup()
         if self._playout is not None:
             self._playout.close()
         if self._device is not None:

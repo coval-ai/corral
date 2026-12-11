@@ -106,7 +106,7 @@ class AssetReader:
         if self._token is None:
             try:
                 credentials, _ = google.auth.default(scopes=[GCS_READ_SCOPE])
-                credentials.refresh(google.auth.transport.requests.Request())  # type: ignore[no-untyped-call]
+                credentials.refresh(google.auth.transport.requests.Request())
             except google.auth.exceptions.GoogleAuthError as error:
                 raise AssetsError(f"can't sign in to Google to read {uri}: {error}") from None
             self._token = str(credentials.token)

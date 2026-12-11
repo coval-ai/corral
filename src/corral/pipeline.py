@@ -137,13 +137,13 @@ class LastWordWatch(FrameProcessor):
         self._vad.add_event_handler("on_speech_started", self._started)
         self._vad.add_event_handler("on_speech_stopped", self._stopped)
 
-    async def setup(self, setup: FrameProcessorSetup) -> None:  # type: ignore[override]
+    async def setup(self, setup: FrameProcessorSetup) -> None:
         await super().setup(setup)
         await self._vad.setup(setup)
 
     async def cleanup(self) -> None:
-        await self._vad.cleanup()  # type: ignore[no-untyped-call]
-        await super().cleanup()  # type: ignore[no-untyped-call]
+        await self._vad.cleanup()
+        await super().cleanup()
 
     async def process_frame(self, frame: Frame, direction: FrameDirection) -> None:
         await super().process_frame(frame, direction)
@@ -291,7 +291,7 @@ async def build_call(
         idle_timeout_secs=IDLE_TIMEOUT_SECS,
     )
 
-    @worker.event_handler("on_pipeline_started")  # type: ignore[untyped-decorator]
+    @worker.event_handler("on_pipeline_started")
     async def _greet(started: PipelineWorker, _frame: Frame) -> None:
         if isinstance(services, NativeService) and services.waits_for_cue:
             cue: ChatCompletionDeveloperMessageParam = {"role": "developer", "content": OPENING_CUE}
@@ -301,7 +301,7 @@ async def build_call(
 
     opened_ns: int | None = None
 
-    @worker.event_handler("on_pipeline_started")  # type: ignore[untyped-decorator]
+    @worker.event_handler("on_pipeline_started")
     async def _open(_worker: PipelineWorker, _frame: Frame) -> None:
         nonlocal opened_ns
         opened_ns = time.time_ns()
@@ -309,7 +309,7 @@ async def build_call(
     expected = {t.schema.name: t.character_error_rate for t in handlers if t.character_error_rate}
     call = Call(worker, observer, log if environment else None, expected)
 
-    @worker.event_handler("on_pipeline_finished")  # type: ignore[untyped-decorator]
+    @worker.event_handler("on_pipeline_finished")
     async def _finish(_worker: PipelineWorker, _frame: Frame) -> None:
         if transcript is not None:
             transcript.finish()
