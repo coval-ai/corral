@@ -87,6 +87,41 @@ async def test_the_sdk_transport_carries_audio_both_ways_until_coval_hangs_up() 
     assert bytes(cast(_Connection, connection).sent[: 2 * CHUNK]) == expected
 
 
+async def test_a_pipeline_that_goes_first_says_whether_it_went_silent() -> None:
+    async def leave(idle_timeout_secs: float | None) -> benchmark.CallFailure | None:
+        connection = _Connection(hangs_up=False)
+        transport = CovalSdkTransport()
+        transport.attach(cast(AudioConnection, connection))
+        worker = PipelineWorker(
+            Pipeline([transport.input(), transport.output()]),
+            params=PipelineParams(
+                audio_in_sample_rate=SDK_SAMPLE_RATE_HZ, audio_out_sample_rate=SDK_SAMPLE_RATE_HZ
+            ),
+            idle_timeout_secs=idle_timeout_secs,
+        )
+        handling = asyncio.create_task(
+            benchmark.run_until_hangup(worker, cast(AudioConnection, connection))
+        )
+        if idle_timeout_secs is None:
+            await asyncio.sleep(0.2)
+            await worker.cancel()
+        return await asyncio.wait_for(handling, 10)
+
+    assert await leave(0.2) is benchmark.CallFailure.WENT_SILENT
+    assert await leave(None) is benchmark.CallFailure.AGENT_LEFT_MID_CALL
+
+
+async def test_a_failed_call_is_reported_with_what_went_wrong() -> None:
+    async def handler(simulation_id: str) -> None:
+        raise benchmark.CallFailed(benchmark.CallFailure.WENT_SILENT, "left before the hangup")
+
+    run = {"run_id": "R1", "status": "PENDING"}
+    with patch.object(benchmark, "POLL_SECS", 0):
+        outcome = await benchmark.await_run(cast(CovalClient, _Coval()), run, handler)
+    assert outcome.failed_calls == {"R1-S1": "left before the hangup"}
+    assert outcome.failures == {"R1-S1": benchmark.CallFailure.WENT_SILENT}
+
+
 async def test_cancelling_the_handler_brings_the_pipeline_down_with_it() -> None:
     connection = _Connection(hangs_up=False)
     transport = CovalSdkTransport()
@@ -547,6 +582,22 @@ async def test_a_refused_post_does_not_fail_the_call_and_only_native_assets_call
         await _post(native, "S3", "email-1", assets=None)
 
     assert [json.loads(request.content)["simulation_id"] for request in requests] == ["S1"]
+
+
+async def test_a_failed_native_assets_call_posts_what_went_wrong() -> None:
+    requests: list[httpx.Request] = []
+    cascade = load_cascade_agent("default", *REFERENCE)
+    native = load_native_agent("default", "openai/gpt-realtime-2.1")
+    silent = benchmark.CallFailure.WENT_SILENT
+
+    with _collector(requests, 503):
+        await benchmark.post_failure(COLLECTING, native, _assets_request(), "S1", silent)
+        await benchmark.post_failure(COLLECTING, cascade, _assets_request(), "S2", silent)
+        await benchmark.post_failure(COLLECTING, native, _assets_request(None), "S3", silent)
+
+    assert [(str(r.url), r.headers["authorization"], json.loads(r.content)) for r in requests] == [
+        ("https://collect.test/simulations/S1/failure", "Bearer key-1", {"failure": "went_silent"})
+    ]
 
 
 def test_a_run_is_usable_when_a_call_we_joined_got_through() -> None:
