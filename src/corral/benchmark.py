@@ -11,6 +11,7 @@ from collections import Counter
 from collections.abc import Callable, Coroutine
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime
+from enum import StrEnum
 from functools import partial
 from typing import Any
 
@@ -45,6 +46,24 @@ from corral.suite import choose_workspace, sync_suite
 POLL_SECS = 2
 NOT_LIVE = frozenset({"PENDING", "IN QUEUE", "SKIPPED"})
 NEVER_STARTED = "Coval failed the simulation before we could join it"
+
+
+class CallFailure(StrEnum):
+    """What went wrong with a failed call."""
+
+    NEVER_STARTED = "never_started"
+    WENT_SILENT = "went_silent"
+    AGENT_LEFT_MID_CALL = "agent_left_mid_call"
+    RELAY_BROKE = "relay_broke"
+
+
+class CallFailed(CovalError):
+    """A call that failed, with what went wrong."""
+
+    def __init__(self, failure: CallFailure, why: str) -> None:
+        super().__init__(why)
+        self.failure = failure
+
 
 SimulationHandler = Callable[[str], Coroutine[Any, Any, None]]
 """Handles one simulation, by id, until Coval hangs up."""
@@ -102,7 +121,8 @@ class Outcome:
     """A run we're done with and the calls that failed, by simulation id, with why.
     ``scored`` is whether we stayed for Coval's results or left after the last call.
     ``statuses`` is every simulation Coval made for the run and where we last saw it.
-    ``joined`` is the simulations we took the call for."""
+    ``joined`` is the simulations we took the call for. ``failures`` is what went wrong
+    with each failed call."""
 
     run: dict[str, Any]
     failed_calls: dict[str, str]
@@ -110,6 +130,7 @@ class Outcome:
     statuses: dict[str, str] = field(default_factory=dict)
     persona: str = ""
     joined: frozenset[str] = frozenset()
+    failures: dict[str, CallFailure] = field(default_factory=dict)
 
     @property
     def succeeded(self) -> bool:
@@ -235,19 +256,33 @@ async def handle_simulation(
             tracer=tracer,
             conversation_id=simulation_id,
         )
-        async with sdk.connect(simulation_id) as connection:
-            transport.attach(connection)
-            await run_until_hangup(call.worker, connection)
+        left: CallFailure | None = None
+        try:
+            async with sdk.connect(simulation_id) as connection:
+                transport.attach(connection)
+                left = await run_until_hangup(call.worker, connection)
+        except CovalError as error:
+            raise CallFailed(left or CallFailure.RELAY_BROKE, str(error)) from error
     logger.info(f"Call {simulation_id} ended")
 
 
-async def run_until_hangup(worker: PipelineWorker, connection: AudioConnection) -> None:
-    """Run the pipeline until Coval hangs up, or until the pipeline dies.
+async def run_until_hangup(
+    worker: PipelineWorker, connection: AudioConnection
+) -> CallFailure | None:
+    """Run the pipeline until Coval hangs up, or until the pipeline dies. Returns how the
+    pipeline left when it went first: silent past the idle timeout, or mid-call.
 
     Leaving the relay before Coval ends the call is a failure the SDK raises, so
     a pipeline that dies mid-call fails the run rather than passing as a short
     conversation. A relay failure is raised here too, once the pipeline is down.
     """
+    silent = False
+
+    @worker.event_handler("on_idle_timeout")
+    async def _went_silent(_worker: PipelineWorker) -> None:
+        nonlocal silent
+        silent = True
+
     runner = WorkerRunner(handle_sigint=False)
     await runner.add_workers(worker)
     running = asyncio.create_task(runner.run(), name=f"call-{connection.simulation_id}")
@@ -262,6 +297,8 @@ async def run_until_hangup(worker: PipelineWorker, connection: AudioConnection) 
             await worker.cancel()
         if closing in done:
             await closing
+            return None
+        return CallFailure.WENT_SILENT if silent else CallFailure.AGENT_LEFT_MID_CALL
     finally:
         # Reached on cancellation too: the pipeline has to come down with the handler,
         # or its provider connections stay open and shutdown hangs on them.
@@ -284,6 +321,7 @@ async def await_run(
     """
     calls: dict[str, asyncio.Task[None]] = {}
     failed: dict[str, str] = {}
+    failures: dict[str, CallFailure] = {}
     seen: dict[str, Any] = {}
     status = None
     try:
@@ -298,7 +336,11 @@ async def await_run(
                 if is_terminal(simulation):
                     if simulation.get("status") == "FAILED" and simulation_id not in failed:
                         failed[simulation_id] = NEVER_STARTED
-                        logger.error(f"Call {simulation_id} failed: {NEVER_STARTED}")
+                        failures[simulation_id] = CallFailure.NEVER_STARTED
+                        logger.error(
+                            f"Call {simulation_id} failed ({CallFailure.NEVER_STARTED}): "
+                            f"{NEVER_STARTED}"
+                        )
                     continue
                 calls[simulation_id] = asyncio.create_task(handler(simulation_id))
             for simulation_id, task in calls.items():
@@ -307,18 +349,29 @@ async def await_run(
                 error = task.exception()
                 if isinstance(error, CovalError):
                     failed[simulation_id] = str(error)
-                    logger.error(f"Call {simulation_id} failed: {error}")
+                    failure = (
+                        error.failure if isinstance(error, CallFailed) else CallFailure.RELAY_BROKE
+                    )
+                    failures[simulation_id] = failure
+                    logger.error(f"Call {simulation_id} failed ({failure}): {error}")
                 elif error is not None:
                     raise error
             if run.get("status") != status:
                 status = run.get("status")
                 logger.info(f"Run {run_id_of(run)}: {status} {run.get('progress') or ''}".rstrip())
             if is_terminal(run) and all(task.done() for task in calls.values()):
-                return Outcome(run, failed, statuses=dict(seen), joined=frozenset(calls))
+                return Outcome(
+                    run, failed, statuses=dict(seen), joined=frozenset(calls), failures=failures
+                )
             if not wait and _calls_over(run, seen, calls):
                 logger.info(f"Run {run_id_of(run)}: every call has ended; leaving it to Coval")
                 return Outcome(
-                    run, failed, scored=False, statuses=dict(seen), joined=frozenset(calls)
+                    run,
+                    failed,
+                    scored=False,
+                    statuses=dict(seen),
+                    joined=frozenset(calls),
+                    failures=failures,
                 )
             await asyncio.sleep(POLL_SECS)
             run = await asyncio.to_thread(coval.get_run, run_id_of(run))

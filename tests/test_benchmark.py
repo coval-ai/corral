@@ -87,6 +87,41 @@ async def test_the_sdk_transport_carries_audio_both_ways_until_coval_hangs_up() 
     assert bytes(cast(_Connection, connection).sent[: 2 * CHUNK]) == expected
 
 
+async def test_a_pipeline_that_goes_first_says_whether_it_went_silent() -> None:
+    async def leave(idle_timeout_secs: float | None) -> benchmark.CallFailure | None:
+        connection = _Connection(hangs_up=False)
+        transport = CovalSdkTransport()
+        transport.attach(cast(AudioConnection, connection))
+        worker = PipelineWorker(
+            Pipeline([transport.input(), transport.output()]),
+            params=PipelineParams(
+                audio_in_sample_rate=SDK_SAMPLE_RATE_HZ, audio_out_sample_rate=SDK_SAMPLE_RATE_HZ
+            ),
+            idle_timeout_secs=idle_timeout_secs,
+        )
+        handling = asyncio.create_task(
+            benchmark.run_until_hangup(worker, cast(AudioConnection, connection))
+        )
+        if idle_timeout_secs is None:
+            await asyncio.sleep(0.2)
+            await worker.cancel()
+        return await asyncio.wait_for(handling, 10)
+
+    assert await leave(0.2) is benchmark.CallFailure.WENT_SILENT
+    assert await leave(None) is benchmark.CallFailure.AGENT_LEFT_MID_CALL
+
+
+async def test_a_failed_call_is_reported_with_what_went_wrong() -> None:
+    async def handler(simulation_id: str) -> None:
+        raise benchmark.CallFailed(benchmark.CallFailure.WENT_SILENT, "left before the hangup")
+
+    run = {"run_id": "R1", "status": "PENDING"}
+    with patch.object(benchmark, "POLL_SECS", 0):
+        outcome = await benchmark.await_run(cast(CovalClient, _Coval()), run, handler)
+    assert outcome.failed_calls == {"R1-S1": "left before the hangup"}
+    assert outcome.failures == {"R1-S1": benchmark.CallFailure.WENT_SILENT}
+
+
 async def test_cancelling_the_handler_brings_the_pipeline_down_with_it() -> None:
     connection = _Connection(hangs_up=False)
     transport = CovalSdkTransport()
