@@ -227,6 +227,34 @@ async def post_simulation(
         logger.warning(f"Call {simulation_id} wasn't posted for collection: {error}")
 
 
+async def post_failure(
+    settings: Settings,
+    agent: Agent,
+    request: RunRequest,
+    simulation_id: str,
+    failure: CallFailure,
+) -> None:
+    """Tell CORRAL_SIMULATIONS_URL what went wrong with a call it was told had started.
+
+    Posted for the same calls as ``post_simulation``, and a failed post changes nothing.
+    """
+    url = settings.corral_simulations_url
+    key = settings.corral_simulations_key
+    if not (url and key and request.assets and isinstance(agent.stack, Native)):
+        return
+    try:
+        headers = {"Authorization": f"Bearer {key.get_secret_value()}"}
+        async with httpx.AsyncClient(timeout=3) as client:
+            response = await client.post(
+                f"{url.rstrip('/')}/{simulation_id}/failure",
+                json={"failure": failure},
+                headers=headers,
+            )
+            response.raise_for_status()
+    except (httpx.HTTPError, httpx.InvalidURL) as error:
+        logger.warning(f"Call {simulation_id}'s failure wasn't posted: {error}")
+
+
 async def handle_simulation(
     sdk: CovalVoiceClient,
     coval: CovalClient,
@@ -262,7 +290,9 @@ async def handle_simulation(
                 transport.attach(connection)
                 left = await run_until_hangup(call.worker, connection)
         except CovalError as error:
-            raise CallFailed(left or CallFailure.RELAY_BROKE, str(error)) from error
+            failure = left or CallFailure.RELAY_BROKE
+            await post_failure(settings, agent, request, simulation_id, failure)
+            raise CallFailed(failure, str(error)) from error
     logger.info(f"Call {simulation_id} ended")
 
 

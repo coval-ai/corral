@@ -584,6 +584,22 @@ async def test_a_refused_post_does_not_fail_the_call_and_only_native_assets_call
     assert [json.loads(request.content)["simulation_id"] for request in requests] == ["S1"]
 
 
+async def test_a_failed_native_assets_call_posts_what_went_wrong() -> None:
+    requests: list[httpx.Request] = []
+    cascade = load_cascade_agent("default", *REFERENCE)
+    native = load_native_agent("default", "openai/gpt-realtime-2.1")
+    silent = benchmark.CallFailure.WENT_SILENT
+
+    with _collector(requests, 503):
+        await benchmark.post_failure(COLLECTING, native, _assets_request(), "S1", silent)
+        await benchmark.post_failure(COLLECTING, cascade, _assets_request(), "S2", silent)
+        await benchmark.post_failure(COLLECTING, native, _assets_request(None), "S3", silent)
+
+    assert [(str(r.url), r.headers["authorization"], json.loads(r.content)) for r in requests] == [
+        ("https://collect.test/simulations/S1/failure", "Bearer key-1", {"failure": "went_silent"})
+    ]
+
+
 def test_a_run_is_usable_when_a_call_we_joined_got_through() -> None:
     run = {"run_id": "R1", "status": "COMPLETED"}
     statuses = {"S1": "COMPLETED", "S2": "COMPLETED", "S3": "SKIPPED"}
