@@ -547,3 +547,30 @@ async def test_a_refused_post_does_not_fail_the_call_and_only_native_assets_call
         await _post(native, "S3", "email-1", assets=None)
 
     assert [json.loads(request.content)["simulation_id"] for request in requests] == ["S1"]
+
+
+def test_a_run_is_usable_when_a_call_we_joined_got_through() -> None:
+    run = {"run_id": "R1", "status": "COMPLETED"}
+    statuses = {"S1": "COMPLETED", "S2": "COMPLETED", "S3": "SKIPPED"}
+    joined = frozenset({"S1", "S2"})
+
+    some = benchmark.Outcome(run, {"S1": "relay closed"}, statuses=statuses, joined=joined)
+    assert not some.succeeded
+    assert some.usable
+
+    none = benchmark.Outcome(run, {"S1": "a", "S2": "b"}, statuses=statuses, joined=joined)
+    assert not none.usable
+    ended = benchmark.Outcome(run, {}, statuses={"S1": "FAILED"}, joined=frozenset({"S1"}))
+    assert not ended.usable
+    assert not benchmark.Outcome(run, {}, statuses={"S1": "PENDING", "S2": "IN QUEUE"}).usable
+
+
+async def test_await_run_reports_the_calls_it_joined() -> None:
+    async def handler(simulation_id: str) -> None:
+        return None
+
+    run = {"run_id": "R1", "status": "PENDING"}
+    with patch.object(benchmark, "POLL_SECS", 0):
+        outcome = await benchmark.await_run(cast(CovalClient, _Coval()), run, handler)
+    assert outcome.joined == frozenset({"R1-S1"})
+    assert outcome.usable

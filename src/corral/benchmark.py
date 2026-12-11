@@ -101,19 +101,30 @@ def run_request(
 class Outcome:
     """A run we're done with and the calls that failed, by simulation id, with why.
     ``scored`` is whether we stayed for Coval's results or left after the last call.
-    ``statuses`` is every simulation Coval made for the run and where we last saw it."""
+    ``statuses`` is every simulation Coval made for the run and where we last saw it.
+    ``joined`` is the simulations we took the call for."""
 
     run: dict[str, Any]
     failed_calls: dict[str, str]
     scored: bool = True
     statuses: dict[str, str] = field(default_factory=dict)
     persona: str = ""
+    joined: frozenset[str] = frozenset()
 
     @property
     def succeeded(self) -> bool:
         if not self.scored:
             return not self.failed_calls
         return run_succeeded(self.run) and not self.failed_calls
+
+    @property
+    def usable(self) -> bool:
+        """Whether any call got through, so the run left something worth keeping."""
+        return any(
+            simulation_id not in self.failed_calls
+            and self.statuses.get(simulation_id) not in ("FAILED", "CANCELLED")
+            for simulation_id in self.joined
+        )
 
     def lines(self) -> list[str]:
         failed = [
@@ -303,10 +314,12 @@ async def await_run(
                 status = run.get("status")
                 logger.info(f"Run {run_id_of(run)}: {status} {run.get('progress') or ''}".rstrip())
             if is_terminal(run) and all(task.done() for task in calls.values()):
-                return Outcome(run, failed, statuses=dict(seen))
+                return Outcome(run, failed, statuses=dict(seen), joined=frozenset(calls))
             if not wait and _calls_over(run, seen, calls):
                 logger.info(f"Run {run_id_of(run)}: every call has ended; leaving it to Coval")
-                return Outcome(run, failed, scored=False, statuses=dict(seen))
+                return Outcome(
+                    run, failed, scored=False, statuses=dict(seen), joined=frozenset(calls)
+                )
             await asyncio.sleep(POLL_SECS)
             run = await asyncio.to_thread(coval.get_run, run_id_of(run))
     finally:
@@ -414,7 +427,8 @@ async def report(coval: CovalClient, agent: Agent, outcomes: list[Outcome]) -> d
 async def run(agent: Agent, request: RunRequest, *, as_json: bool = False) -> int:
     """Run the suite and print what happened: a summary to read, or with ``as_json`` one JSON
     document on stdout, for a program to read. A JSON run exits 0 once it has printed, failed
-    calls included, since they're in the document."""
+    calls included, since they're in the document. A summary run exits 1 only when no call
+    got through; failed calls next to ones that did are logged and listed."""
     settings = get_settings()
     api_key = _secret(settings, "coval_api_key")
     with CovalClient(api_key, settings.coval_api_base) as coval:
@@ -436,4 +450,4 @@ async def run(agent: Agent, request: RunRequest, *, as_json: bool = False) -> in
         ending = f"finished: {outcome.run.get('status')}" if outcome.scored else "left to Coval"
         logger.log(level, f"Run {run_id_of(outcome.run)} {ending}")
         print("\n".join(outcome.lines()), flush=True)
-    return 0 if all(outcome.succeeded for outcome in outcomes) else 1
+    return 0 if any(outcome.usable for outcome in outcomes) else 1
