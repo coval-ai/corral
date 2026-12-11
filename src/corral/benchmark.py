@@ -115,6 +115,15 @@ class Outcome:
             return not self.failed_calls
         return run_succeeded(self.run) and not self.failed_calls
 
+    @property
+    def usable(self) -> bool:
+        """Whether any call got through, so the run left something worth keeping."""
+        return any(
+            status not in ("FAILED", "CANCELLED", "SKIPPED")
+            and simulation_id not in self.failed_calls
+            for simulation_id, status in self.statuses.items()
+        )
+
     def lines(self) -> list[str]:
         failed = [
             f"  call {simulation_id} failed: {why}"
@@ -414,7 +423,8 @@ async def report(coval: CovalClient, agent: Agent, outcomes: list[Outcome]) -> d
 async def run(agent: Agent, request: RunRequest, *, as_json: bool = False) -> int:
     """Run the suite and print what happened: a summary to read, or with ``as_json`` one JSON
     document on stdout, for a program to read. A JSON run exits 0 once it has printed, failed
-    calls included, since they're in the document."""
+    calls included, since they're in the document. A summary run exits 1 only when no call
+    got through; failed calls next to ones that did are logged and listed."""
     settings = get_settings()
     api_key = _secret(settings, "coval_api_key")
     with CovalClient(api_key, settings.coval_api_base) as coval:
@@ -436,4 +446,4 @@ async def run(agent: Agent, request: RunRequest, *, as_json: bool = False) -> in
         ending = f"finished: {outcome.run.get('status')}" if outcome.scored else "left to Coval"
         logger.log(level, f"Run {run_id_of(outcome.run)} {ending}")
         print("\n".join(outcome.lines()), flush=True)
-    return 0 if all(outcome.succeeded for outcome in outcomes) else 1
+    return 0 if any(outcome.usable for outcome in outcomes) else 1

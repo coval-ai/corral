@@ -547,3 +547,16 @@ async def test_a_refused_post_does_not_fail_the_call_and_only_native_assets_call
         await _post(native, "S3", "email-1", assets=None)
 
     assert [json.loads(request.content)["simulation_id"] for request in requests] == ["S1"]
+
+
+def test_a_run_is_usable_when_any_call_got_through() -> None:
+    run = {"run_id": "R1", "status": "COMPLETED"}
+    statuses = {"S1": "COMPLETED", "S2": "COMPLETED", "S3": "SKIPPED"}
+
+    some = benchmark.Outcome(run, {"S1": "relay closed"}, statuses=statuses)
+    assert not some.succeeded
+    assert some.usable
+
+    assert not benchmark.Outcome(run, {"S1": "a", "S2": "b"}, statuses=statuses).usable
+    assert not benchmark.Outcome(run, {}, statuses={"S1": "FAILED", "S2": "CANCELLED"}).usable
+    assert not benchmark.Outcome(run, {}).usable
