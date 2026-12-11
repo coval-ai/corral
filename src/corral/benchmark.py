@@ -101,13 +101,15 @@ def run_request(
 class Outcome:
     """A run we're done with and the calls that failed, by simulation id, with why.
     ``scored`` is whether we stayed for Coval's results or left after the last call.
-    ``statuses`` is every simulation Coval made for the run and where we last saw it."""
+    ``statuses`` is every simulation Coval made for the run and where we last saw it.
+    ``joined`` is the simulations we took the call for."""
 
     run: dict[str, Any]
     failed_calls: dict[str, str]
     scored: bool = True
     statuses: dict[str, str] = field(default_factory=dict)
     persona: str = ""
+    joined: frozenset[str] = frozenset()
 
     @property
     def succeeded(self) -> bool:
@@ -119,9 +121,9 @@ class Outcome:
     def usable(self) -> bool:
         """Whether any call got through, so the run left something worth keeping."""
         return any(
-            status not in ("FAILED", "CANCELLED", "SKIPPED")
-            and simulation_id not in self.failed_calls
-            for simulation_id, status in self.statuses.items()
+            simulation_id not in self.failed_calls
+            and self.statuses.get(simulation_id) not in ("FAILED", "CANCELLED")
+            for simulation_id in self.joined
         )
 
     def lines(self) -> list[str]:
@@ -312,10 +314,12 @@ async def await_run(
                 status = run.get("status")
                 logger.info(f"Run {run_id_of(run)}: {status} {run.get('progress') or ''}".rstrip())
             if is_terminal(run) and all(task.done() for task in calls.values()):
-                return Outcome(run, failed, statuses=dict(seen))
+                return Outcome(run, failed, statuses=dict(seen), joined=frozenset(calls))
             if not wait and _calls_over(run, seen, calls):
                 logger.info(f"Run {run_id_of(run)}: every call has ended; leaving it to Coval")
-                return Outcome(run, failed, scored=False, statuses=dict(seen))
+                return Outcome(
+                    run, failed, scored=False, statuses=dict(seen), joined=frozenset(calls)
+                )
             await asyncio.sleep(POLL_SECS)
             run = await asyncio.to_thread(coval.get_run, run_id_of(run))
     finally:
