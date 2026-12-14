@@ -20,6 +20,8 @@ from pipecat.frames.frames import (
     Frame,
     FunctionCallResultFrame,
     InputAudioRawFrame,
+    LLMFullResponseEndFrame,
+    LLMFullResponseStartFrame,
     LLMMessagesAppendFrame,
     LLMRunFrame,
     VADUserStartedSpeakingFrame,
@@ -365,15 +367,23 @@ async def test_the_call_is_over_once_the_agent_has_said_its_line_after_the_endin
         over = asyncio.Event()
         watch = LastLineWatch(frozenset({"lookup"}), over)
         for frame in frames:
-            await watch.on_push_frame(cast(FramePushed, SimpleNamespace(frame=frame)))
+            pushed = SimpleNamespace(frame=frame, first_push=True)
+            await watch.on_push_frame(cast(FramePushed, pushed))
         return over.is_set()
 
+    returned = _returned("lookup")
+    answering, answered = LLMFullResponseStartFrame(), LLMFullResponseEndFrame()
     started, stopped = BotStartedSpeakingFrame(), BotStoppedSpeakingFrame()
-    assert await over_after(_returned("lookup"), started, stopped)
-    assert not await over_after(_returned("lookup"), started)
-    assert not await over_after(started, _returned("lookup"), stopped)
-    assert not await over_after(started, stopped, _returned("lookup"))
-    assert not await over_after(_returned("other"), started, stopped)
+    assert await over_after(returned, answering, started, answered, stopped)
+    assert await over_after(returned, answering, answered, started, stopped)
+    assert await over_after(returned, answering, started, stopped, started, answered, stopped)
+    assert not await over_after(returned, answering, started, stopped)
+    assert not await over_after(returned, answering, started, stopped, started, answered)
+    assert not await over_after(returned, answered, started, stopped)
+    assert not await over_after(returned, answering, started, answered)
+    assert not await over_after(answering, started, returned, answered, stopped)
+    assert not await over_after(answering, started, answered, stopped, returned)
+    assert not await over_after(_returned("other"), answering, started, answered, stopped)
 
 
 async def test_only_a_scenario_with_an_ending_tool_is_watched_for_its_last_line() -> None:
