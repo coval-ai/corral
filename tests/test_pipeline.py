@@ -1,6 +1,7 @@
 # Copyright 2026 The Coval Benchmarks Authors
 # SPDX-License-Identifier: Apache-2.0
 
+import asyncio
 import time
 from pathlib import Path
 from types import SimpleNamespace
@@ -14,13 +15,19 @@ from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanE
 from pipecat.adapters.llm.schemas.function_schema import FunctionSchema
 from pipecat.audio.vad.vad_analyzer import VADAnalyzer, VADParams
 from pipecat.frames.frames import (
+    BotStartedSpeakingFrame,
+    BotStoppedSpeakingFrame,
     Frame,
+    FunctionCallResultFrame,
     InputAudioRawFrame,
+    LLMFullResponseEndFrame,
+    LLMFullResponseStartFrame,
     LLMMessagesAppendFrame,
     LLMRunFrame,
     VADUserStartedSpeakingFrame,
     VADUserStoppedSpeakingFrame,
 )
+from pipecat.observers.base_observer import FramePushed
 from pipecat.pipeline.pipeline import Pipeline
 from pipecat.processors.frame_processor import FrameProcessor
 from pipecat.services.llm_service import FunctionCallParams, LLMService
@@ -34,6 +41,7 @@ from corral.config import Settings
 from corral.environment import JsonEnvironment, Tool, ToolsFile
 from corral.models import CascadeServices, NativeService
 from corral.pipeline import (
+    LastLineWatch,
     LastWordWatch,
     ToolCall,
     build_call,
@@ -346,3 +354,51 @@ async def test_an_asset_agent_gets_its_tools_from_the_assets_and_scores_the_look
     await cast(Any, llm._functions["lookup"]).handler(_params({"value": "K1A 0B1"}, results))
     assert results == [{"received": True}]
     assert call.character_error_rates() == {"lookup.value": 0.0}
+
+
+def _returned(tool: str) -> FunctionCallResultFrame:
+    return FunctionCallResultFrame(
+        function_name=tool, tool_call_id="1", arguments={}, result={"received": True}
+    )
+
+
+async def test_the_call_is_over_once_the_agent_has_said_its_line_after_the_ending_tool() -> None:
+    async def over_after(*frames: Frame) -> bool:
+        over = asyncio.Event()
+        watch = LastLineWatch(frozenset({"lookup"}), over)
+        for frame in frames:
+            pushed = SimpleNamespace(frame=frame, first_push=True)
+            await watch.on_push_frame(cast(FramePushed, pushed))
+        return over.is_set()
+
+    returned = _returned("lookup")
+    answering, answered = LLMFullResponseStartFrame(), LLMFullResponseEndFrame()
+    started, stopped = BotStartedSpeakingFrame(), BotStoppedSpeakingFrame()
+    assert await over_after(returned, answering, started, answered, stopped)
+    assert await over_after(returned, answering, answered, started, stopped)
+    assert await over_after(returned, answering, started, stopped, started, answered, stopped)
+    assert not await over_after(returned, answering, started, stopped)
+    assert not await over_after(returned, answering, started, stopped, started, answered)
+    assert not await over_after(returned, answered, started, stopped)
+    assert not await over_after(returned, answering, started, answered)
+    assert not await over_after(answering, started, returned, answered, stopped)
+    assert not await over_after(answering, started, answered, stopped, returned)
+    assert not await over_after(_returned("other"), answering, started, answered, stopped)
+
+
+async def test_only_a_scenario_with_an_ending_tool_is_watched_for_its_last_line() -> None:
+    tools = (Path(__file__).parents[1] / "src/corral/scenarios/id_roulette/tools.json").read_bytes()
+    roulette = load_asset_agent("id-roulette.v1", "Look it up.", None, *REFERENCE, tools_file=tools)
+    with (
+        patch.object(pipeline, "resolve", return_value=_cascade(LLMService())),
+        patch.object(pipeline, "LastLineWatch", wraps=LastLineWatch) as watch,
+    ):
+        call = await build_call(roulette, _Transport(), SETTINGS, test_case="postcode-1")
+    watch.assert_called_once_with(frozenset({"lookup"}), call.over)
+    with (
+        patch.object(pipeline, "resolve", return_value=_cascade(LLMService())),
+        patch.object(pipeline, "load_environment", return_value=_booking()),
+        patch.object(pipeline, "LastLineWatch", wraps=LastLineWatch) as watch,
+    ):
+        await build_call(load_cascade_agent("default", *REFERENCE), _Transport(), SETTINGS)
+    watch.assert_not_called()

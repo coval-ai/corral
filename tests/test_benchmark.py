@@ -49,8 +49,10 @@ class _Connection:
 
     simulation_id = "S1"
 
-    def __init__(self, hangs_up: bool = True) -> None:
+    def __init__(self, hangs_up: bool = True, takes_hangups: bool = True) -> None:
         self.closed = False
+        self.hangups: list[str | None] = []
+        self.takes_hangups = takes_hangups
         self.sent = bytearray()
         self.enough = asyncio.Event()
         self.hangs_up = hangs_up
@@ -69,6 +71,12 @@ class _Connection:
         self.sent += audio
         if len(self.sent) >= 2 * CHUNK:
             self.enough.set()
+        return True
+
+    async def trigger_persona_end_conversation(self, reason: str | None = None) -> bool:
+        self.hangups.append(reason)
+        if not self.takes_hangups:
+            raise CovalError("the session does not advertise persona_end_conversation")
         return True
 
 
@@ -109,6 +117,31 @@ async def test_a_pipeline_that_goes_first_says_whether_it_went_silent() -> None:
 
     assert await leave(0.2) is benchmark.CallFailure.WENT_SILENT
     assert await leave(None) is benchmark.CallFailure.AGENT_LEFT_MID_CALL
+
+
+async def test_the_caller_is_asked_to_hang_up_once_the_call_is_over() -> None:
+    async def hangups(over: asyncio.Event | None, takes_hangups: bool = True) -> list[str | None]:
+        connection = _Connection(takes_hangups=takes_hangups)
+        transport = CovalSdkTransport()
+        transport.attach(cast(AudioConnection, connection))
+        worker = PipelineWorker(
+            Pipeline([transport.input(), _Echo(), transport.output()]),
+            params=PipelineParams(
+                audio_in_sample_rate=SDK_SAMPLE_RATE_HZ, audio_out_sample_rate=SDK_SAMPLE_RATE_HZ
+            ),
+        )
+        left = await asyncio.wait_for(
+            benchmark.run_until_hangup(worker, cast(AudioConnection, connection), over), 10
+        )
+        assert left is None
+        return connection.hangups
+
+    over = asyncio.Event()
+    over.set()
+    assert await hangups(over) == [benchmark.CALL_OVER]
+    assert await hangups(over, takes_hangups=False) == [benchmark.CALL_OVER]
+    assert await hangups(asyncio.Event()) == []
+    assert await hangups(None) == []
 
 
 async def test_a_failed_call_is_reported_with_what_went_wrong() -> None:

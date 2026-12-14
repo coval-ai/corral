@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import time
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -19,13 +20,19 @@ from pipecat.audio.vad.silero import SileroVADAnalyzer
 from pipecat.audio.vad.vad_analyzer import VADAnalyzer, VADParams
 from pipecat.audio.vad.vad_controller import VADController
 from pipecat.frames.frames import (
+    BotStartedSpeakingFrame,
+    BotStoppedSpeakingFrame,
     Frame,
+    FunctionCallResultFrame,
     InputAudioRawFrame,
+    LLMFullResponseEndFrame,
+    LLMFullResponseStartFrame,
     LLMMessagesAppendFrame,
     LLMRunFrame,
     VADUserStartedSpeakingFrame,
     VADUserStoppedSpeakingFrame,
 )
+from pipecat.observers.base_observer import BaseObserver, FramePushed
 from pipecat.pipeline.pipeline import Pipeline
 from pipecat.pipeline.worker import PipelineParams, PipelineWorker, ProcessorUnusablePolicy
 from pipecat.processors.aggregators.llm_context import LLMContext
@@ -160,6 +167,40 @@ class LastWordWatch(FrameProcessor):
         await self.push_frame(frame, FrameDirection.UPSTREAM)
 
 
+class LastLineWatch(BaseObserver):
+    """Sets ``over`` once a tool that ends the call has returned and the agent has said
+    its next line, start to finish: the model has finished the answer it began after the
+    tool returned, and that answer has stopped playing. A pause in the audio isn't the end
+    of the line while the model is still answering."""
+
+    def __init__(self, ending_tools: frozenset[str], over: asyncio.Event) -> None:
+        super().__init__()
+        self._ending_tools = ending_tools
+        self._over = over
+        self._returned = False
+        self._answering = False
+        self._answered = False
+        self._spoke = False
+        self._speaking = False
+
+    async def on_push_frame(self, data: FramePushed) -> None:
+        if not data.first_push:
+            return
+        match data.frame:
+            case FunctionCallResultFrame(function_name=name) if name in self._ending_tools:
+                self._returned = True
+            case LLMFullResponseStartFrame() if self._returned:
+                self._answering = True
+            case LLMFullResponseEndFrame() if self._answering:
+                self._answered = True
+            case BotStartedSpeakingFrame() if self._returned:
+                self._spoke = self._speaking = True
+            case BotStoppedSpeakingFrame():
+                self._speaking = False
+        if self._answered and self._spoke and not self._speaking:
+            self._over.set()
+
+
 @dataclass(frozen=True)
 class ToolCall:
     name: str
@@ -173,6 +214,7 @@ class Call:
     observer: TurnLatencyObserver
     tool_calls: list[ToolCall] | None
     expected: dict[str, dict[str, str]] = field(default_factory=dict)
+    over: asyncio.Event = field(default_factory=asyncio.Event)
 
     def character_error_rates(self) -> dict[str, float]:
         """``<tool>.<argument>`` to its character error rate so far; empty with no checks."""
@@ -277,6 +319,9 @@ async def build_call(
     transcript = (
         TranscriptRecorder(tracer, heard=heard) if tracer is not None or heard is not None else None
     )
+    over = asyncio.Event()
+    ending_tools = frozenset(tool.schema.name for tool in handlers if tool.ends_call)
+    last_line = [LastLineWatch(ending_tools, over)] if ending_tools else []
     worker = PipelineWorker(
         Pipeline([transport.input(), *middle, transport.output(), aggregators.assistant()]),
         params=PipelineParams(
@@ -286,7 +331,7 @@ async def build_call(
         ),
         conversation_id=conversation_id,
         enable_rtvi=False,
-        observers=[observer, *([transcript] if transcript else [])],
+        observers=[observer, *([transcript] if transcript else []), *last_line],
         processor_unusable_policy=ProcessorUnusablePolicy.CANCEL,
         idle_timeout_secs=IDLE_TIMEOUT_SECS,
     )
@@ -307,7 +352,7 @@ async def build_call(
         opened_ns = time.time_ns()
 
     expected = {t.schema.name: t.character_error_rate for t in handlers if t.character_error_rate}
-    call = Call(worker, observer, log if environment else None, expected)
+    call = Call(worker, observer, log if environment else None, expected, over)
 
     @worker.event_handler("on_pipeline_finished")
     async def _finish(_worker: PipelineWorker, _frame: Frame) -> None:

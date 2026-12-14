@@ -46,6 +46,7 @@ from corral.suite import choose_workspace, sync_suite
 POLL_SECS = 2
 NOT_LIVE = frozenset({"PENDING", "IN QUEUE", "SKIPPED"})
 NEVER_STARTED = "Coval failed the simulation before we could join it"
+CALL_OVER = "The agent said its last line"
 
 
 class CallFailure(StrEnum):
@@ -288,7 +289,7 @@ async def handle_simulation(
         try:
             async with sdk.connect(simulation_id) as connection:
                 transport.attach(connection)
-                left = await run_until_hangup(call.worker, connection)
+                left = await run_until_hangup(call.worker, connection, call.over)
         except CovalError as error:
             failure = left or CallFailure.RELAY_BROKE
             await post_failure(settings, agent, request, simulation_id, failure)
@@ -296,8 +297,22 @@ async def handle_simulation(
     logger.info(f"Call {simulation_id} ended")
 
 
+async def hang_up_when_over(over: asyncio.Event, connection: AudioConnection) -> None:
+    """Ask Coval's caller to hang up once the agent has said its last line. The caller
+    doesn't always hang up by itself, and then both sides wait out the idle timeout.
+
+    A Coval that can't take the request leaves the call as it was."""
+    await over.wait()
+    try:
+        await connection.trigger_persona_end_conversation(CALL_OVER)
+    except CovalError as error:
+        logger.warning(f"Call {connection.simulation_id} wasn't hung up from here: {error}")
+    else:
+        logger.info(f"Call {connection.simulation_id}: asked the caller to hang up")
+
+
 async def run_until_hangup(
-    worker: PipelineWorker, connection: AudioConnection
+    worker: PipelineWorker, connection: AudioConnection, over: asyncio.Event | None = None
 ) -> CallFailure | None:
     """Run the pipeline until Coval hangs up, or until the pipeline dies. Returns how the
     pipeline left when it went first: silent past the idle timeout, or mid-call.
@@ -319,6 +334,10 @@ async def run_until_hangup(
     closing = asyncio.create_task(
         connection.wait_closed(), name=f"relay-{connection.simulation_id}"
     )
+    ending = asyncio.create_task(
+        hang_up_when_over(over or asyncio.Event(), connection),
+        name=f"ending-{connection.simulation_id}",
+    )
     try:
         done, _ = await asyncio.wait({running, closing}, return_when=asyncio.FIRST_COMPLETED)
         if running in done:
@@ -335,7 +354,8 @@ async def run_until_hangup(
         if not running.done():
             await worker.cancel()
         closing.cancel()
-        await asyncio.gather(running, closing, return_exceptions=True)
+        ending.cancel()
+        await asyncio.gather(running, closing, ending, return_exceptions=True)
 
 
 async def await_run(
