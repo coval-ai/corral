@@ -22,9 +22,11 @@ from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
 from corral import benchmark
 from corral.agent import Agent, load_cascade_agent, load_native_agent
 from corral.assets import resolve
+from corral.call_settings import CutIn
 from corral.config import Settings
 from corral.coval_api import CovalClient
 from corral.coval_sdk import SDK_SAMPLE_RATE_HZ, CovalSdkTransport
+from corral.pipeline import CutInWatch
 from corral.scenarios import Suite, require_suite
 from corral.suite import SuiteIds, WorkspaceChoice
 
@@ -52,6 +54,7 @@ class _Connection:
     def __init__(self, hangs_up: bool = True, takes_hangups: bool = True) -> None:
         self.closed = False
         self.hangups: list[str | None] = []
+        self.spoken: list[str | None] = []
         self.takes_hangups = takes_hangups
         self.sent = bytearray()
         self.enough = asyncio.Event()
@@ -71,6 +74,12 @@ class _Connection:
         self.sent += audio
         if len(self.sent) >= 2 * CHUNK:
             self.enough.set()
+        return True
+
+    async def trigger_persona_speech(self, text: str | None = None) -> bool:
+        self.spoken.append(text)
+        if not self.takes_hangups:
+            raise CovalError("the session does not advertise persona_speak")
         return True
 
     async def trigger_persona_end_conversation(self, reason: str | None = None) -> bool:
@@ -658,3 +667,18 @@ async def test_await_run_reports_the_calls_it_joined() -> None:
         outcome = await benchmark.await_run(cast(CovalClient, _Coval()), run, handler)
     assert outcome.joined == frozenset({"R1-S1"})
     assert outcome.usable
+
+
+async def test_the_caller_is_asked_to_cut_in_once_the_agent_is_answering() -> None:
+    cut_in = CutIn(after_agent_audio_secs=0.01, line="Sorry, what was that?")
+    for takes in (True, False):
+        connection = _Connection(takes_hangups=takes)
+        watch = CutInWatch(asyncio.Event(), triggered=True)
+        asking = asyncio.create_task(
+            benchmark.cut_in_on_the_answer(watch, cut_in, cast(AudioConnection, connection))
+        )
+        await asyncio.sleep(0.05)
+        assert connection.spoken == [] and not asking.done()
+        watch.answering.set()
+        await asyncio.wait_for(asking, 1)
+        assert connection.spoken == ["Sorry, what was that?"]

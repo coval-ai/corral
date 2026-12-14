@@ -26,6 +26,7 @@ from typing import Any
 
 from pydantic import Field, model_validator
 
+from corral.call_settings import CALL_FILE, CallSettings
 from corral.environment import Environment, JsonEnvironment
 from corral.models import JsonModel
 
@@ -178,6 +179,14 @@ def load_environment(scenario: Scenario) -> Environment | None:
         return environment
     tools = folder.joinpath(TOOLS_JSON)
     return JsonEnvironment.parse(tools.read_bytes()) if tools.is_file() else None
+
+
+def load_call_settings(scenario: Scenario) -> CallSettings | None:
+    """The conditions in the scenario's call.json, or None when it has none."""
+    if isinstance(scenario, str) and scenario not in scenario_names():
+        return None
+    path = _folder(scenario).joinpath(CALL_FILE)
+    return CallSettings.model_validate(json.loads(path.read_bytes())) if path.is_file() else None
 
 
 async def confirm_test_cases(scenario: Scenario, keys: list[str]) -> None:
