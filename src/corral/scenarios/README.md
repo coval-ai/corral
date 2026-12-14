@@ -40,6 +40,12 @@ with one attribute per `<tool>.<argument>`, so `lookup.value` on a
 `character_error_rate` span. Read it with a custom trace metric in `coval.json`,
 the way `id_roulette` does.
 
+A tool can also mark the end of the call with `"ends_call": true`, the way
+`id_roulette`'s `lookup` does. Once that tool has returned and the agent has
+said its next line, Corral asks Coval's caller to hang up, so the call doesn't
+depend on the caller deciding to. Only use it where the prompt makes that line
+the agent's last.
+
 To seed the backend differently per test case, give each case in `coval.json`
 a `test_case` naming the seed. When Coval calls, the agent asks Coval which
 test case is on the line and seeds the backend for it, so the Coval key needs

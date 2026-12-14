@@ -38,6 +38,7 @@ class Tool:
     schema: FunctionSchema
     handler: Handler
     character_error_rate: dict[str, str] = field(default_factory=dict)
+    ends_call: bool = False
 
 
 class Environment(Protocol):
@@ -54,12 +55,16 @@ class ToolSpec(JsonModel):
     ``character_error_rate`` maps an argument to its right value, so the agent's first
     call is checked against it. The value is one string for every test case, or a map
     from test case to that case's string. See ``corral.tool_checks``.
+
+    ``ends_call`` marks the tool whose answer finishes the call: once it has returned and
+    the agent has said its next line, the caller is asked to hang up.
     """
 
     name: str
     description: str
     parameters: dict[str, str] = Field(default_factory=dict)
     character_error_rate: dict[str, str | dict[str, str]] = Field(default_factory=dict)
+    ends_call: bool = False
 
     def right_values(self, test_case: str | None) -> dict[str, str]:
         """Each checked argument's right value for this test case; per-case ones need a case."""
@@ -149,7 +154,12 @@ class JsonEnvironment:
 
     def _tools(self, test_case: str | None) -> list[Tool]:
         return [
-            Tool(tool.function_schema(), self._answer(tool.name), tool.right_values(test_case))
+            Tool(
+                tool.function_schema(),
+                self._answer(tool.name),
+                tool.right_values(test_case),
+                tool.ends_call,
+            )
             for tool in self._spec.tools
         ]
 

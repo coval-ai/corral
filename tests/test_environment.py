@@ -94,3 +94,9 @@ async def test_a_right_value_can_be_given_per_test_case() -> None:
     assert environment.tools[0].character_error_rate == {}
     with pytest.raises(ValueError, match="no test case 'cy'"):
         await environment.start("cy")
+
+
+def test_a_tool_can_mark_the_end_of_the_call() -> None:
+    ending = {**SPEC["tools"][0], "ends_call": True}
+    tools = JsonEnvironment(ToolsFile.model_validate({**SPEC, "tools": [ending, SPEC["tools"][1]]}))
+    assert [tool.ends_call for tool in tools.tools] == [True, False]

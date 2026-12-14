@@ -6,6 +6,7 @@
       "parameters": {
         "value": "string"
       },
+      "ends_call": true,
       "character_error_rate": {
         "value": {
           "account-1": "KD7BO0RWNLMX0O4BYD",
