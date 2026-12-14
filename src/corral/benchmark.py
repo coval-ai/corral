@@ -323,11 +323,15 @@ async def cut_in_on_the_answer(
     await asyncio.sleep(cut_in.after_agent_audio_secs)
     watch.arm()
     try:
-        await connection.trigger_persona_speech(cut_in.line)
+        asked = await connection.trigger_persona_speech(cut_in.line)
     except CovalError as error:
+        watch.disarm()
         logger.warning(f"Call {connection.simulation_id}: the caller wasn't cut in: {error}")
-    else:
+        return
+    if asked:
         logger.info(f"Call {connection.simulation_id}: asked the caller to cut in")
+    else:
+        watch.disarm()
 
 
 async def run_until_hangup(

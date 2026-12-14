@@ -14,7 +14,7 @@ import re
 from dataclasses import dataclass, field, replace
 from typing import Any
 
-from corral.call_settings import CALL_FILE
+from corral.call_settings import CALL_FILE, CallSettings
 from corral.config import IN_SAMPLE_RATE_HZ, INTERRUPT_MIN_WORDS, OUT_SAMPLE_RATE_HZ, VAD_STOP_SECS
 from corral.models import Cascade, Native, Stack, catalog
 from corral.scenarios import PROMPT_FILE, Scenario, behavior_files, load_prompt
@@ -64,6 +64,12 @@ def load_asset_agent(
         stack = Cascade(offered.get_stt(stt_id), offered.get_llm(llm_id), offered.get_tts(tts_id))
     else:
         raise ValueError("an asset agent needs --s2s, or --stt, --llm and --tts")
+    if (
+        call_file is not None
+        and isinstance(stack, Cascade)
+        and CallSettings.model_validate_json(call_file).caller_audio is not None
+    ):
+        raise ValueError(f"{asset}'s caller_audio is for a native model, not a cascade")
     files = {PROMPT_FILE: system_prompt.encode()}
     if tools_file is not None:
         files["tools.json"] = tools_file

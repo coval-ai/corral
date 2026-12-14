@@ -69,7 +69,7 @@ from corral.config import (
 from corral.environment import JsonEnvironment, Tool
 from corral.models import CascadeServices, NativeService, resolve
 from corral.observer import TurnLatencyObserver, models_by_modality
-from corral.scenarios import has_prompt, load_call_settings, load_environment
+from corral.scenarios import load_call_settings, load_environment, scenario_names
 from corral.tool_checks import CHARACTER_ERROR_RATE, character_error_rates, shown_values
 from corral.transcript import Heard, TranscriptRecorder
 
@@ -302,6 +302,11 @@ class CutInWatch(BaseObserver):
         self._armed = True
         self._wait_for_reply(self._no_reply_after_secs)
 
+    def disarm(self) -> None:
+        """The caller wasn't asked to cut in after all, so no later line is one."""
+        self._armed = False
+        self.close()
+
     def _wait_for_reply(self, secs: float | None) -> None:
         self.close()
         if secs is not None:
@@ -332,6 +337,8 @@ class CutInWatch(BaseObserver):
             case BotStoppedSpeakingFrame():
                 self._speaking = False
                 self._last_stop = now
+                if self._reply_start is None:
+                    self._resumed = None
                 if self._cut_in_start is not None and self._agent_stopped is None:
                     self._agent_stopped = now
             case LLMFullResponseStartFrame() if self._cut_in_start is not None:
@@ -394,7 +401,7 @@ class CutInWatch(BaseObserver):
             "cut_in.after_agent_audio_secs": (self._cut_in_start - self._answer_start) / 1e9,
             "cut_in.replied": self._reply_start is not None,
         }
-        if self._agent_stopped is not None:
+        if self._agent_stopped is not None and self._agent_stopped >= self._cut_in_start:
             values["cut_in.agent_stopped_secs"] = (self._agent_stopped - self._cut_in_start) / 1e9
         if self._reply_start is not None and self._cut_in_end is not None:
             values["cut_in.reply_secs"] = (self._reply_start - self._cut_in_end) / 1e9
@@ -500,7 +507,7 @@ async def build_call(
     )
     log: list[ToolCall] = []
     if environment is None:
-        if test_case is not None and has_prompt(agent.scenario):
+        if test_case is not None and agent.scenario in scenario_names():
             raise ValueError(f"{agent.scenario} has no tools, so there is no test case to seed")
         handlers: list[Tool] = []
     else:

@@ -106,3 +106,14 @@ def test_an_asset_agents_call_settings_change_its_digest() -> None:
     assert bare.call_file is None and gated.call_file is not None
     assert bare.digest != gated.digest
     assert "call_file" not in repr(gated)
+
+
+def test_caller_audio_settings_on_a_cascade_are_refused_before_the_run() -> None:
+    with pytest.raises(ValueError, match="for a native model, not a cascade"):
+        agents.load_asset_agent(
+            "quiet-line.v1",
+            "Help.",
+            None,
+            *REFERENCE,
+            call_file=b'{"caller_audio": {"stop_after_caller_secs": 1.1}}',
+        )

@@ -649,3 +649,45 @@ async def test_a_reply_that_starts_before_the_caller_is_heard_to_stop_is_still_t
     assert values["cut_in.replied"] is True
     assert values["cut_in.reply_secs"] == pytest.approx(0.2)
     watch.close()
+
+
+async def test_a_new_response_after_the_old_answer_paused_waits_for_its_own_audio() -> None:
+    clock, over = _Clock(), asyncio.Event()
+    watch = CutInWatch(over, no_reply_after_secs=30, clock=clock)
+    steps = (
+        *_cut_into(),
+        (8.3, BotStartedSpeakingFrame()),
+        (8.9, BotStoppedSpeakingFrame()),
+        (9.9, VADUserStoppedSpeakingFrame(stop_secs=0)),
+        (10.5, LLMFullResponseStartFrame()),
+    )
+    assert (await _watched(watch, clock, *steps))["cut_in.replied"] is False
+    values = await _watched(watch, clock, (11.1, BotStartedSpeakingFrame()))
+    assert values["cut_in.reply_secs"] == pytest.approx(1.2)
+    watch.close()
+
+
+async def test_a_disarmed_watch_takes_no_later_line_for_a_cut_in() -> None:
+    clock, over = _Clock(), asyncio.Event()
+    watch = CutInWatch(over, triggered=True, no_reply_after_secs=30, clock=clock)
+    await _watched(
+        watch, clock, (0, BotStartedSpeakingFrame()), (2, BotStoppedSpeakingFrame()), *_line(3, 6)
+    )
+    await _watched(watch, clock, (6.6, BotStartedSpeakingFrame()))
+    watch.arm()
+    watch.disarm()
+    values = await _watched(watch, clock, (9, BotStoppedSpeakingFrame()), *_line(10, 12))
+    assert values == {"cut_in.happened": False}
+
+
+async def test_a_line_after_the_agent_finished_reports_no_time_to_stop() -> None:
+    clock, over = _Clock(), asyncio.Event()
+    watch = CutInWatch(over, triggered=True, no_reply_after_secs=30, clock=clock)
+    await _watched(
+        watch, clock, (0, BotStartedSpeakingFrame()), (2, BotStoppedSpeakingFrame()), *_line(3, 6)
+    )
+    await _watched(watch, clock, (6.6, BotStartedSpeakingFrame()), (7, BotStoppedSpeakingFrame()))
+    watch.arm()
+    values = await _watched(watch, clock, (9, VADUserStartedSpeakingFrame(start_secs=0)))
+    assert values["cut_in.happened"] is True and "cut_in.agent_stopped_secs" not in values
+    watch.close()

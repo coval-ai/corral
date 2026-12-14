@@ -682,3 +682,4 @@ async def test_the_caller_is_asked_to_cut_in_once_the_agent_is_answering() -> No
         watch.answering.set()
         await asyncio.wait_for(asking, 1)
         assert connection.spoken == ["Sorry, what was that?"]
+        assert watch._armed is takes
