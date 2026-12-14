@@ -580,3 +580,72 @@ async def test_a_scenario_with_call_settings_gets_the_gate_and_the_watch(tmp_pat
         pytest.raises(ValueError, match="native model"),
     ):
         await build_call(cascade, _Transport(), SETTINGS)
+
+
+async def test_an_asset_agent_without_tools_takes_its_call_settings_and_any_test_case() -> None:
+    settings = b'{"caller_audio": {"stop_after_caller_secs": 1.1}}'
+    agent = load_asset_agent(
+        "quiet-line.v1", "Help.", "openai/gpt-realtime-2.1", call_file=settings
+    )
+    with patch.object(pipeline, "resolve", return_value=NativeService(LLMService())):
+        call = await build_call(agent, _Transport(), SETTINGS, test_case="case-1")
+    inner = next(p for p in call.worker._pipeline._processors if isinstance(p, Pipeline))
+    assert "CallerAudioGate" in [type(p).__name__ for p in inner._processors]
+    assert call.tool_calls is None and call.cut_in_watch is None
+
+
+def _cut_into() -> tuple[tuple[float, Frame], ...]:
+    return (
+        (0, BotStartedSpeakingFrame()),
+        (2, BotStoppedSpeakingFrame()),
+        *_line(3, 6),
+        (6.6, BotStartedSpeakingFrame()),
+        (7.4, VADUserStartedSpeakingFrame(start_secs=0)),
+        (7.9, BotStoppedSpeakingFrame()),
+    )
+
+
+async def test_the_old_answer_picking_up_after_a_pause_is_not_a_reply() -> None:
+    clock, over = _Clock(), asyncio.Event()
+    watch = CutInWatch(over, no_reply_after_secs=0.01, clock=clock)
+    values = await _watched(
+        watch,
+        clock,
+        *_cut_into(),
+        (8.3, BotStartedSpeakingFrame()),
+        (9.9, VADUserStoppedSpeakingFrame(stop_secs=0)),
+    )
+    assert values["cut_in.replied"] is False
+    await asyncio.wait_for(over.wait(), timeout=1)
+    watch.close()
+
+
+async def test_a_reply_counts_when_the_new_response_is_reported_after_its_audio() -> None:
+    clock, over = _Clock(), asyncio.Event()
+    watch = CutInWatch(over, no_reply_after_secs=30, clock=clock)
+    values = await _watched(
+        watch,
+        clock,
+        *_cut_into(),
+        (9.9, VADUserStoppedSpeakingFrame(stop_secs=0)),
+        (11.1, BotStartedSpeakingFrame()),
+        (11.3, LLMFullResponseStartFrame()),
+    )
+    assert values["cut_in.reply_secs"] == pytest.approx(1.2)
+    watch.close()
+
+
+async def test_a_reply_that_starts_before_the_caller_is_heard_to_stop_is_still_timed() -> None:
+    clock, over = _Clock(), asyncio.Event()
+    watch = CutInWatch(over, no_reply_after_secs=30, clock=clock)
+    values = await _watched(
+        watch,
+        clock,
+        *_cut_into(),
+        (10.0, LLMFullResponseStartFrame()),
+        (10.1, BotStartedSpeakingFrame()),
+        (10.2, VADUserStoppedSpeakingFrame(stop_secs=0.3)),
+    )
+    assert values["cut_in.replied"] is True
+    assert values["cut_in.reply_secs"] == pytest.approx(0.2)
+    watch.close()

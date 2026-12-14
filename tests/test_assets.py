@@ -295,16 +295,25 @@ def test_an_agent_without_a_saved_prompt_or_a_missing_manifest_stops_the_run(
 ROULETTE_TOOLS = Path(__file__).parents[1] / "src/corral/scenarios/id_roulette/tools.json"
 
 
+CALL_SETTINGS = b'{"caller_audio": {"stop_after_caller_secs": 1.1}}'
+
+
 def _file_run(
     tmp_path: Path,
     prompt: bytes = b" Look it up. \n",
     tools: bytes | None = None,
     listed: tuple[str, ...] = ("system_prompt_uri", "tools_uri"),
     prompt_from: str | None = None,
+    call: bytes = CALL_SETTINGS,
 ) -> AssetRun:
-    files = {"system_prompt_uri": tmp_path / "system-prompt.txt", "tools_uri": tmp_path / "t.json"}
+    files = {
+        "system_prompt_uri": tmp_path / "system-prompt.txt",
+        "tools_uri": tmp_path / "t.json",
+        "call_uri": tmp_path / "call.json",
+    }
     files["system_prompt_uri"].write_bytes(prompt)
     files["tools_uri"].write_bytes(ROULETTE_TOOLS.read_bytes() if tools is None else tools)
+    files["call_uri"].write_bytes(call)
     manifest = json.loads(json.dumps(MANIFEST))
     manifest["workflow-bank"]["v1"].update({key: str(files[key]) for key in listed})
     path = tmp_path / "map.json"
@@ -325,6 +334,25 @@ def test_an_asset_run_takes_the_prompt_and_tools_files_its_entry_lists(tmp_path:
     assert run.system_prompt == "Look it up."
     assert run.tools_file == ROULETTE_TOOLS.read_bytes()
     assert "tools_file" not in repr(run)
+    assert run.call_file is None
+
+
+def test_an_asset_run_can_bring_call_settings_and_a_prompt_without_tools(tmp_path: Path) -> None:
+    run = _file_run(tmp_path, listed=("system_prompt_uri", "call_uri"))
+    assert run.system_prompt == "Look it up."
+    assert run.tools_file is None and run.call_file == CALL_SETTINGS
+    assert "call_file" not in repr(run)
+
+
+def test_bad_call_settings_are_named_without_showing_the_file(tmp_path: Path) -> None:
+    secret = b'{"cut_in": {"after_agent_audio_secs": -1, "line": "a private line"}}'
+    with pytest.raises(AssetsError, match="aren't a valid call.json") as refused:
+        _file_run(tmp_path, listed=("system_prompt_uri", "call_uri"), call=secret)
+    assert "cut_in.after_agent_audio_secs" in str(refused.value)
+    assert "private line" not in str(refused.value)
+    with pytest.raises(AssetsError, match="aren't a valid call.json") as refused:
+        _file_run(tmp_path, listed=("system_prompt_uri", "call_uri"), call=b"a private line")
+    assert "private line" not in str(refused.value)
 
 
 def test_an_asset_run_names_its_personas_in_the_order_the_suite_runs_them(tmp_path: Path) -> None:
@@ -352,8 +380,7 @@ def test_an_asset_run_without_files_borrows_a_prompt_and_has_no_tools(tmp_path: 
 @pytest.mark.parametrize(
     ("kwargs", "message"),
     [
-        ({"listed": ("tools_uri",)}, "lists only one of"),
-        ({"listed": ("system_prompt_uri",)}, "lists only one of"),
+        ({"listed": ("tools_uri",)}, "tools_uri without a system_prompt_uri"),
         ({"prompt_from": "openai/gpt-realtime-2"}, "drop --prompt-from"),
         ({"prompt": b"\xff\xfe"}, "isn't UTF-8"),
         ({"prompt": b"  "}, "is empty"),

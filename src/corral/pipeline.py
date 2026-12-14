@@ -57,7 +57,7 @@ from pipecat.turns.user_stop.turn_analyzer_user_turn_stop_strategy import (
 from pipecat.turns.user_turn_strategies import ExternalUserTurnStrategies, UserTurnStrategies
 
 from corral.agent import Agent
-from corral.call_settings import CutIn
+from corral.call_settings import CallSettings, CutIn
 from corral.config import (
     IDLE_TIMEOUT_SECS,
     IN_SAMPLE_RATE_HZ,
@@ -69,7 +69,7 @@ from corral.config import (
 from corral.environment import JsonEnvironment, Tool
 from corral.models import CascadeServices, NativeService, resolve
 from corral.observer import TurnLatencyObserver, models_by_modality
-from corral.scenarios import load_call_settings, load_environment
+from corral.scenarios import has_prompt, load_call_settings, load_environment
 from corral.tool_checks import CHARACTER_ERROR_RATE, character_error_rates, shown_values
 from corral.transcript import Heard, TranscriptRecorder
 
@@ -261,8 +261,9 @@ class CutInWatch(BaseObserver):
     The first answer is the agent's first audio after the caller has said a line, so the
     greeting doesn't count. ``answering`` is set when it starts. The cut-in is the caller's
     next line after ``arm``, or, when nobody arms it, their first line that starts while
-    the agent is speaking. A reply is the agent's first audio after it has stopped for the
-    cut-in.
+    the agent is speaking. A reply is the agent's audio after it has stopped for the cut-in,
+    once the model has started a new response: the old answer picking up after a pause isn't
+    one.
 
     With ``no_reply_after_secs``, ``over`` is set once the reply has finished, or that long
     after the caller's line when no reply has started, or that long after ``arm`` when the
@@ -291,6 +292,7 @@ class CutInWatch(BaseObserver):
         self._cut_in_start: int | None = None
         self._cut_in_end: int | None = None
         self._agent_stopped: int | None = None
+        self._resumed: int | None = None
         self._reply_start: int | None = None
         self._generating = False
         self._answered = False
@@ -325,9 +327,8 @@ class CutInWatch(BaseObserver):
                     self._answer_start = now
                     self.answering.set()
                 elif self._agent_stopped is not None and self._reply_start is None:
-                    self._reply_start = now
-                    self.close()
-                    logger.info("The agent answered again after the cut-in")
+                    self._resumed = now
+                    self._confirm_reply()
             case BotStoppedSpeakingFrame():
                 self._speaking = False
                 self._last_stop = now
@@ -335,11 +336,18 @@ class CutInWatch(BaseObserver):
                     self._agent_stopped = now
             case LLMFullResponseStartFrame() if self._cut_in_start is not None:
                 self._generating = True
+                self._confirm_reply()
             case LLMFullResponseEndFrame() if self._generating:
                 self._answered = True
         replied = self._reply_start is not None and self._answered and not self._speaking
         if replied and self._no_reply_after_secs is not None:
             self._over.set()
+
+    def _confirm_reply(self) -> None:
+        if self._reply_start is None and self._generating and self._resumed is not None:
+            self._reply_start = self._resumed
+            self.close()
+            logger.info("The agent answered again after the cut-in")
 
     def _caller_started(self, at: int) -> None:
         if self._cut_in_start is not None:
@@ -362,10 +370,10 @@ class CutInWatch(BaseObserver):
         if self._cut_in_start is None:
             self._caller_lines += 1
             return
-        if self._reply_start is not None or self._cut_in_end is not None:
+        if self._cut_in_end is not None:
             return
         self._cut_in_end = at
-        if self._no_reply_after_secs is not None:
+        if self._reply_start is None and self._no_reply_after_secs is not None:
             self._wait_for_reply(self._no_reply_after_secs - heard_after_secs)
 
     def _no_reply(self) -> None:
@@ -467,7 +475,9 @@ async def build_call(
 
     Talk and benchmark both build their call here, so a change to how a call works
     reaches both and their latency numbers stay comparable. A scenario with
-    tools gets a fresh backend seeded for the test case, and its tools go on the
+    tools gets a fresh backend seeded for the test case. An agent from the assets
+    has its test cases named by the manifest, so one without tools has nothing to
+    seed and takes whichever is on the line. The tools go on the
     LLM, or on the native model, which is one. The backend is cleaned up when the
     pipeline finishes.
 
@@ -475,7 +485,11 @@ async def build_call(
     ``triggers_cut_in`` says the caller will be asked to cut in, so the watch waits for that.
     """
     services = resolve(agent.stack, agent.system_prompt, settings)
-    conditions = load_call_settings(agent.scenario)
+    conditions = (
+        CallSettings.model_validate_json(agent.call_file)
+        if agent.call_file is not None
+        else load_call_settings(agent.scenario)
+    )
     caller_audio = conditions.caller_audio if conditions else None
     if caller_audio is not None and not isinstance(services, NativeService):
         raise ValueError(f"{agent.scenario}'s caller_audio is for a native model, not a cascade")
@@ -486,7 +500,7 @@ async def build_call(
     )
     log: list[ToolCall] = []
     if environment is None:
-        if test_case is not None:
+        if test_case is not None and has_prompt(agent.scenario):
             raise ValueError(f"{agent.scenario} has no tools, so there is no test case to seed")
         handlers: list[Tool] = []
     else:
