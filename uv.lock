@@ -1,5 +1,5 @@
 version = 1
-revision = 5
+revision = 3
 requires-python = "==3.14.*"
 
 [[package]]
@@ -316,7 +316,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "coval-agent-sdk", specifier = ">=0.3.1,<0.4" },
+    { name = "coval-agent-sdk", specifier = ">=0.5.0,<0.6" },
     { name = "google-auth", extras = ["requests"], specifier = ">=2.62.0" },
     { name = "httpx", specifier = ">=0.27" },
     { name = "loguru", specifier = ">=0.7" },
@@ -341,16 +341,16 @@ dev = [
 
 [[package]]
 name = "coval-agent-sdk"
-version = "0.3.1"
+version = "0.5.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "coval-sdk" },
     { name = "urllib3" },
     { name = "websockets" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/bf/5f/01b2060235d01279832c5c1fcbde7294dde0c1c3f968163af975d51cffc3/coval_agent_sdk-0.3.1.tar.gz", hash = "sha256:be3c7f241c04d194068ae96606b444de76d93f77aed6fd59b8f23c589c5d450b", size = 103604, upload-time = "2026-11-23T23:19:32.409Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/70/20/cdee1e7a80d206c09fb062688486307ac3b6ebd404f80cdb910bca95d7eb/coval_agent_sdk-0.5.0.tar.gz", hash = "sha256:1715fab4327c2a64ac530110582329eb1e638162fc6d54fba9f8c5196b4fd482", size = 127256, upload-time = "2026-12-12T18:59:05.602Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/cc/1f/bb35bfbb46a9c0256947cbd871d54f391e306d6080a2378dccec4ed96012/coval_agent_sdk-0.3.1-py3-none-any.whl", hash = "sha256:746e96f8ca6dc7e99af13f3c011c364a4e43fef9239e1d299cdf15753babcc42", size = 41216, upload-time = "2026-11-23T23:19:31.317Z" },
+    { url = "https://files.pythonhosted.org/packages/12/47/1fe0d23fc88d74b03611207d7b62c44b8bf2570bdfa891690103bd3ee44e/coval_agent_sdk-0.5.0-py3-none-any.whl", hash = "sha256:6d4713507d0fb93a0293206175596e7ac90c6b96c9ac6b088b1138ea29b31c17", size = 52184, upload-time = "2026-12-12T18:59:04.144Z" },
 ]
 
 [[package]]
