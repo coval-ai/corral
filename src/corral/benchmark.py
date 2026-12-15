@@ -23,6 +23,7 @@ from pipecat.pipeline.worker import PipelineWorker
 from pipecat.workers.runner import WorkerRunner
 
 from corral.agent import Agent
+from corral.call_settings import CutIn
 from corral.config import Settings, get_settings, remember
 from corral.coval_api import (
     TERMINAL_STATUSES,
@@ -39,7 +40,7 @@ from corral.coval_api import (
 from corral.coval_sdk import CovalSdkTransport
 from corral.models import Native
 from corral.observer import tracing
-from corral.pipeline import build_call
+from corral.pipeline import Call, CutInWatch, build_call
 from corral.scenarios import Suite, confirm_test_cases, persona_name
 from corral.suite import choose_workspace, sync_suite
 
@@ -284,12 +285,13 @@ async def handle_simulation(
             attributes={"simulation.id": simulation_id},
             tracer=tracer,
             conversation_id=simulation_id,
+            triggers_cut_in=True,
         )
         left: CallFailure | None = None
         try:
             async with sdk.connect(simulation_id) as connection:
                 transport.attach(connection)
-                left = await run_until_hangup(call.worker, connection, call.over)
+                left = await run_until_hangup(call.worker, connection, call.over, call)
         except CovalError as error:
             failure = left or CallFailure.RELAY_BROKE
             await post_failure(settings, agent, request, simulation_id, failure)
@@ -311,8 +313,32 @@ async def hang_up_when_over(over: asyncio.Event, connection: AudioConnection) ->
         logger.info(f"Call {connection.simulation_id}: asked the caller to hang up")
 
 
+async def cut_in_on_the_answer(
+    watch: CutInWatch, cut_in: CutIn, connection: AudioConnection
+) -> None:
+    """Ask Coval's caller to say its line a set time into the agent's first answer.
+
+    A Coval that can't take the request leaves the call as it was."""
+    await watch.answering.wait()
+    await asyncio.sleep(cut_in.after_agent_audio_secs)
+    watch.arm()
+    try:
+        asked = await connection.trigger_persona_speech(cut_in.line)
+    except CovalError as error:
+        watch.disarm()
+        logger.warning(f"Call {connection.simulation_id}: the caller wasn't cut in: {error}")
+        return
+    if asked:
+        logger.info(f"Call {connection.simulation_id}: asked the caller to cut in")
+    else:
+        watch.disarm()
+
+
 async def run_until_hangup(
-    worker: PipelineWorker, connection: AudioConnection, over: asyncio.Event | None = None
+    worker: PipelineWorker,
+    connection: AudioConnection,
+    over: asyncio.Event | None = None,
+    call: Call | None = None,
 ) -> CallFailure | None:
     """Run the pipeline until Coval hangs up, or until the pipeline dies. Returns how the
     pipeline left when it went first: silent past the idle timeout, or mid-call.
@@ -338,6 +364,10 @@ async def run_until_hangup(
         hang_up_when_over(over or asyncio.Event(), connection),
         name=f"ending-{connection.simulation_id}",
     )
+    asides = [ending]
+    if call is not None and call.cut_in is not None and call.cut_in_watch is not None:
+        cutting_in = cut_in_on_the_answer(call.cut_in_watch, call.cut_in, connection)
+        asides.append(asyncio.create_task(cutting_in, name=f"cut-in-{connection.simulation_id}"))
     try:
         done, _ = await asyncio.wait({running, closing}, return_when=asyncio.FIRST_COMPLETED)
         if running in done:
@@ -354,8 +384,9 @@ async def run_until_hangup(
         if not running.done():
             await worker.cancel()
         closing.cancel()
-        ending.cancel()
-        await asyncio.gather(running, closing, ending, return_exceptions=True)
+        for aside in asides:
+            aside.cancel()
+        await asyncio.gather(running, closing, *asides, return_exceptions=True)
 
 
 async def await_run(

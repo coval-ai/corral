@@ -9,7 +9,7 @@ from __future__ import annotations
 import json
 import statistics
 import sys
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from datetime import datetime
 from typing import Any
 
@@ -53,6 +53,8 @@ async def run(agent: Agent, test_case: str | None = None) -> None:
         )
         if call.tool_calls is not None:
             print(tool_log(call.tool_calls), flush=True)
+        if call.cut_in_watch is not None:
+            print(cut_in_log(call.cut_in_watch.values()), flush=True)
         shown = call.shown_values()
         for argument, rate in call.character_error_rates().items():
             print(
@@ -132,6 +134,22 @@ def summary(
     tool_turns = sum(bool(t.get("s2s.turn.tool_calls")) for t in turns)
     if tool_turns:
         lines.append(f"{_turns(tool_turns)} that called a tool")
+    return "\n".join(lines)
+
+
+def cut_in_log(values: Mapping[str, float | bool]) -> str:
+    """What the cut-in watch timed, one line each."""
+    if not values.get("cut_in.happened"):
+        return "no cut-in: nobody spoke over the agent's first answer"
+    lines = [f"cut in {values['cut_in.after_agent_audio_secs']:.1f} s into the answer"]
+    if "cut_in.agent_stopped_secs" in values:
+        lines.append(f"agent stopped after {values['cut_in.agent_stopped_secs']:.1f} s")
+    else:
+        lines.append("agent never stopped")
+    if "cut_in.reply_secs" in values:
+        lines.append(f"agent answered again after {values['cut_in.reply_secs']:.1f} s")
+    else:
+        lines.append("agent didn't answer again")
     return "\n".join(lines)
 
 

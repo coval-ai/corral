@@ -25,6 +25,7 @@ import google.auth.transport.requests
 import httpx
 from pydantic import BaseModel, ConfigDict, ValidationError
 
+from corral.call_settings import CallSettings
 from corral.config import Settings
 from corral.environment import ToolsFile
 from corral.models import PrivateModels, add_private_models
@@ -57,6 +58,7 @@ class _Entry(BaseModel):
     agents: dict[str, _Agent] = {}
     system_prompt_uri: str | None = None
     tools_uri: str | None = None
+    call_uri: str | None = None
     run_template_ids: dict[str, str] = {}
     test_case_ids: dict[str, str] = {}
 
@@ -249,13 +251,15 @@ class AgentReader(Protocol):
 @dataclass(frozen=True)
 class AssetRun:
     """A run straight from the assets: the suite in id form, the system prompt and, when the
-    entry lists them, the tools. ``persona_names`` names the suite's personas, in its order."""
+    entry lists them, the tools and the call settings. ``persona_names`` names the suite's
+    personas, in its order."""
 
     suite: Suite
     system_prompt: str
     source: str
     persona_names: tuple[str, ...]
     tools_file: bytes | None = field(default=None, repr=False)
+    call_file: bytes | None = field(default=None, repr=False)
 
 
 def load_asset_run(
@@ -268,9 +272,11 @@ def load_asset_run(
     settings: Settings,
     client: AgentReader,
 ) -> AssetRun:
-    """The suite for ``name``, with the prompt and tools files its entry lists. Without a
-    prompt file, the prompt of its agent for ``model_id``: a model with its own agent keeps
-    that prompt; ``prompt_from`` names whose to borrow when it hasn't one."""
+    """The suite for ``name``, with the prompt, tools and call settings files its entry
+    lists. Tools need the prompt written for them, so a tools file without a prompt file is
+    refused. Without a prompt file, the prompt of its agent for ``model_id``: a model with
+    its own agent keeps that prompt; ``prompt_from`` names whose to borrow when it hasn't
+    one."""
     uri = settings.corral_assets_uri
     if not uri:
         raise AssetsError(f"--assets {name} needs CORRAL_ASSETS_URI set to a manifest")
@@ -281,16 +287,17 @@ def load_asset_run(
     source = f"{uri} ({name})"
     named = {persona.id: persona_name for persona_name, persona in entry.personas.items()}
     persona_names = tuple(named[str(persona_id)] for persona_id in suite.personas)
-    if entry.system_prompt_uri and entry.tools_uri:
+    call_file = _call_file(reader, entry.call_uri) if entry.call_uri else None
+    if entry.system_prompt_uri:
         if prompt_from:
             raise AssetsError(f"assets {name} has its own prompt file; drop --prompt-from")
         system_prompt = _prompt_file(reader, entry.system_prompt_uri)
-        tools_file = _tools_file(reader, entry.tools_uri)
-        return AssetRun(suite, system_prompt, source, persona_names, tools_file)
-    if entry.system_prompt_uri or entry.tools_uri:
+        tools_file = _tools_file(reader, entry.tools_uri) if entry.tools_uri else None
+        return AssetRun(suite, system_prompt, source, persona_names, tools_file, call_file)
+    if entry.tools_uri:
         raise AssetsError(
-            f"assets {name} in {uri} lists only one of system_prompt_uri and tools_uri; "
-            "a prompt and its tools go together"
+            f"assets {name} in {uri} lists a tools_uri without a system_prompt_uri; "
+            "tools need the prompt written for them"
         )
     wanted = model_id if model_id in entry.agents else prompt_from or model_id
     agent = entry.agents.get(wanted)
@@ -302,7 +309,7 @@ def load_asset_run(
     prompt = agent_prompt(client.get_agent(agent.id))
     if not prompt:
         raise AssetsError(f"agent {wanted} ({agent.id}) has no system prompt saved in Coval")
-    return AssetRun(suite, prompt, source, persona_names)
+    return AssetRun(suite, prompt, source, persona_names, call_file=call_file)
 
 
 def _prompt_file(reader: AssetReader, uri: str) -> str:
@@ -322,6 +329,21 @@ def _tools_file(reader: AssetReader, uri: str) -> bytes:
         ToolsFile.model_validate(json.loads(raw))
     except (ValueError, ValidationError) as error:
         raise AssetsError(f"tools {uri} isn't a valid tools.json: {error}") from None
+    return raw
+
+
+def _call_file(reader: AssetReader, uri: str) -> bytes:
+    """The call settings file's bytes, checked here so a bad one stops the run before any
+    call. What's wrong is named by field, without the file's contents, which are private."""
+    raw = reader.read(uri, "call settings")
+    try:
+        CallSettings.model_validate_json(raw)
+    except ValidationError as error:
+        problems = "; ".join(
+            f"{'.'.join(map(str, e['loc'])) or 'file'}: {e['type']}"
+            for e in error.errors(include_input=False, include_url=False)
+        )
+        raise AssetsError(f"call settings {uri} aren't a valid call.json: {problems}") from None
     return raw
 
 

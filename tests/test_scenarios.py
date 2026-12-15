@@ -14,6 +14,7 @@ from corral.scenarios import (
     Suite,
     behavior_files,
     confirm_test_cases,
+    load_call_settings,
     load_environment,
     load_prompt,
     load_suite,
@@ -149,3 +150,17 @@ def test_a_name_never_reaches_a_folder_outside_the_package(tmp_path: Path) -> No
         assert load_environment(name) is None
         with pytest.raises(ValueError, match="isn't a scenario's name"):
             load_prompt(name)
+
+
+def test_a_scenario_can_set_the_conditions_of_its_calls(tmp_path: Path) -> None:
+    assert load_call_settings("default") is None
+    assert load_call_settings("no-such-scenario") is None
+    (tmp_path / "call.json").write_text('{"caller_audio": {"stop_after_caller_secs": 2.5}}')
+    conditions = load_call_settings(tmp_path)
+    assert conditions is not None and conditions.caller_audio is not None
+    assert conditions.caller_audio.stop_after_caller_secs == 2.5
+    assert conditions.cut_in is None and conditions.end_call is None
+    assert "call.json" in behavior_files(tmp_path)
+    (tmp_path / "call.json").write_text('{"caller_audio": {"stop_after_caller_secs": 0.1}}')
+    with pytest.raises(ValueError, match="stop_after_caller_secs"):
+        load_call_settings(tmp_path)

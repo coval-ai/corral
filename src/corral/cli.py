@@ -612,6 +612,7 @@ def main() -> None:
                 args.llm,
                 args.tts,
                 tools_file=assets.tools_file,
+                call_file=assets.call_file,
             )
         except ValueError as error:
             fail(parser, interactive, str(error))

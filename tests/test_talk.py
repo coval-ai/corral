@@ -4,7 +4,7 @@
 from datetime import datetime
 
 from corral.pipeline import ToolCall
-from corral.talk import line, summary, tool_log
+from corral.talk import cut_in_log, line, summary, tool_log
 from corral.transcript import Utterance
 
 
@@ -95,3 +95,28 @@ def test_transcript_lines_carry_their_start_time_and_mark_cut_off_answers() -> N
     assert line(Utterance("agent", noon, noon, "Hi"), color=True) == (
         "\x1b[32m12:00:07\x1b[0m \x1b[36magent:\x1b[0m Hi"
     )
+
+
+def test_hanging_up_says_what_happened_after_a_cut_in() -> None:
+    assert cut_in_log({"cut_in.happened": False}).startswith("no cut-in")
+    answered = {
+        "cut_in.happened": True,
+        "cut_in.after_agent_audio_secs": 0.82,
+        "cut_in.agent_stopped_secs": 0.5,
+        "cut_in.replied": True,
+        "cut_in.reply_secs": 1.23,
+    }
+    assert cut_in_log(answered).splitlines() == [
+        "cut in 0.8 s into the answer",
+        "agent stopped after 0.5 s",
+        "agent answered again after 1.2 s",
+    ]
+    silent = {
+        "cut_in.happened": True,
+        "cut_in.after_agent_audio_secs": 0.8,
+        "cut_in.replied": False,
+    }
+    assert cut_in_log(silent).splitlines()[1:] == [
+        "agent never stopped",
+        "agent didn't answer again",
+    ]

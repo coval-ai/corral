@@ -93,3 +93,27 @@ def test_an_asset_agent_carries_its_tools_and_they_change_its_digest() -> None:
     assert bare.tools_file is None and armed.tools_file == tools
     assert armed.digest != bare.digest
     assert "tools_file" not in repr(armed)
+
+
+def test_an_asset_agents_call_settings_change_its_digest() -> None:
+    bare = agents.load_asset_agent("quiet-line.v1", "Help.", "openai/gpt-realtime-2.1")
+    gated = agents.load_asset_agent(
+        "quiet-line.v1",
+        "Help.",
+        "openai/gpt-realtime-2.1",
+        call_file=b'{"caller_audio": {"stop_after_caller_secs": 1.1}}',
+    )
+    assert bare.call_file is None and gated.call_file is not None
+    assert bare.digest != gated.digest
+    assert "call_file" not in repr(gated)
+
+
+def test_caller_audio_settings_on_a_cascade_are_refused_before_the_run() -> None:
+    with pytest.raises(ValueError, match="for a native model, not a cascade"):
+        agents.load_asset_agent(
+            "quiet-line.v1",
+            "Help.",
+            None,
+            *REFERENCE,
+            call_file=b'{"caller_audio": {"stop_after_caller_secs": 1.1}}',
+        )
