@@ -40,9 +40,10 @@ from corral.coval_api import (
 from corral.coval_sdk import CovalSdkTransport
 from corral.models import Native
 from corral.observer import tracing
-from corral.pipeline import Call, CutInWatch, build_call
+from corral.pipeline import Call, build_call
 from corral.scenarios import Suite, confirm_test_cases, persona_name
 from corral.suite import choose_workspace, sync_suite
+from corral.watchers import CutInWatch
 
 POLL_SECS = 2
 NOT_LIVE = frozenset({"PENDING", "IN QUEUE", "SKIPPED"})

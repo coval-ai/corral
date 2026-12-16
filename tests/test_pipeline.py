@@ -1,7 +1,6 @@
 # Copyright 2026 The Coval Benchmarks Authors
 # SPDX-License-Identifier: Apache-2.0
 
-import asyncio
 import time
 from pathlib import Path
 from types import SimpleNamespace
@@ -13,25 +12,14 @@ from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 from pipecat.adapters.llm.schemas.function_schema import FunctionSchema
-from pipecat.audio.vad.vad_analyzer import VADAnalyzer, VADParams
 from pipecat.frames.frames import (
-    BotStartedSpeakingFrame,
-    BotStoppedSpeakingFrame,
     Frame,
-    FunctionCallResultFrame,
-    InputAudioRawFrame,
-    LLMFullResponseEndFrame,
-    LLMFullResponseStartFrame,
     LLMMessagesAppendFrame,
     LLMRunFrame,
-    VADUserStartedSpeakingFrame,
-    VADUserStoppedSpeakingFrame,
 )
-from pipecat.observers.base_observer import FramePushed
 from pipecat.pipeline.pipeline import Pipeline
 from pipecat.processors.frame_processor import FrameProcessor
 from pipecat.services.llm_service import FunctionCallParams, LLMService
-from pipecat.tests.utils import run_test
 from pipecat.transports.base_transport import BaseTransport
 from pipecat.turns.user_turn_strategies import ExternalUserTurnStrategies
 
@@ -41,16 +29,13 @@ from corral.config import Settings
 from corral.environment import JsonEnvironment, Tool, ToolsFile
 from corral.models import CascadeServices, NativeService
 from corral.pipeline import (
-    CallerAudioGate,
-    CutInWatch,
-    LastLineWatch,
-    LastWordWatch,
     ToolCall,
     build_call,
     cascade_processors,
     context_aggregators,
     tool_handler,
 )
+from corral.watchers import AgentGoodbyeWatch
 
 REFERENCE = ("deepgram/nova-3", "openai/gpt-4.1", "elevenlabs/eleven_flash_v2")
 SETTINGS = Settings(_env_file=None)
@@ -102,31 +87,6 @@ def test_the_context_offers_the_tools_on_every_request() -> None:
         schema
     ]
     assert not context_aggregators().user().context.tools
-
-
-class _Loud(VADAnalyzer):
-    """Hears speech in any chunk that isn't silence, ten milliseconds at a time."""
-
-    def num_frames_required(self) -> int:
-        return 160
-
-    def voice_confidence(self, buffer: bytes) -> float:
-        return 1.0 if any(buffer) else 0.0
-
-
-async def test_the_watch_times_the_last_word_upstream_and_passes_the_audio_on() -> None:
-    watch = LastWordWatch(_Loud(params=VADParams(start_secs=0.05, stop_secs=0.2, min_volume=0)))
-    loud = InputAudioRawFrame(audio=b"\x00\x40" * 160, sample_rate=16000, num_channels=1)
-    quiet = InputAudioRawFrame(audio=b"\x00\x00" * 160, sample_rate=16000, num_channels=1)
-    chunks = [loud] * 20 + [quiet] * 40
-    down, up = await run_test(
-        watch,
-        frames_to_send=chunks,
-        expected_down_frames=[InputAudioRawFrame] * len(chunks),
-        expected_up_frames=[VADUserStartedSpeakingFrame, VADUserStoppedSpeakingFrame],
-    )
-    assert len(down) == len(chunks) and len(up) == 2
-    assert isinstance(up[1], VADUserStoppedSpeakingFrame) and up[1].stop_secs == 0.2
 
 
 async def test_a_handler_that_raises_answers_the_llm_with_the_error() -> None:
@@ -218,7 +178,7 @@ async def test_a_native_call_puts_the_tools_on_the_one_model_and_watches_the_las
     assert call.observer._stt is None and call.observer._tts is None
     inner = next(p for p in call.worker._pipeline._processors if isinstance(p, Pipeline))
     kinds = [type(p).__name__ for p in inner._processors]
-    order = [kinds.index(k) for k in ("LastWordWatch", "LLMUserAggregator", "LLMService")]
+    order = [kinds.index(k) for k in ("CallerSpeechTimer", "LLMUserAggregator", "LLMService")]
     assert order == sorted(order)
 
 
@@ -358,199 +318,22 @@ async def test_an_asset_agent_gets_its_tools_from_the_assets_and_scores_the_look
     assert call.character_error_rates() == {"lookup.value": 0.0}
 
 
-def _returned(tool: str) -> FunctionCallResultFrame:
-    return FunctionCallResultFrame(
-        function_name=tool, tool_call_id="1", arguments={}, result={"received": True}
-    )
-
-
-async def test_the_call_is_over_once_the_agent_has_said_its_line_after_the_ending_tool() -> None:
-    async def over_after(*frames: Frame) -> bool:
-        over = asyncio.Event()
-        watch = LastLineWatch(frozenset({"lookup"}), over)
-        for frame in frames:
-            pushed = SimpleNamespace(frame=frame, first_push=True)
-            await watch.on_push_frame(cast(FramePushed, pushed))
-        return over.is_set()
-
-    returned = _returned("lookup")
-    answering, answered = LLMFullResponseStartFrame(), LLMFullResponseEndFrame()
-    started, stopped = BotStartedSpeakingFrame(), BotStoppedSpeakingFrame()
-    assert await over_after(returned, answering, started, answered, stopped)
-    assert await over_after(returned, answering, answered, started, stopped)
-    assert await over_after(returned, answering, started, stopped, started, answered, stopped)
-    assert not await over_after(returned, answering, started, stopped)
-    assert not await over_after(returned, answering, started, stopped, started, answered)
-    assert not await over_after(returned, answered, started, stopped)
-    assert not await over_after(returned, answering, started, answered)
-    assert not await over_after(answering, started, returned, answered, stopped)
-    assert not await over_after(answering, started, answered, stopped, returned)
-    assert not await over_after(_returned("other"), answering, started, answered, stopped)
-
-
 async def test_only_a_scenario_with_an_ending_tool_is_watched_for_its_last_line() -> None:
     tools = (Path(__file__).parents[1] / "src/corral/scenarios/id_roulette/tools.json").read_bytes()
     roulette = load_asset_agent("id-roulette.v1", "Look it up.", None, *REFERENCE, tools_file=tools)
     with (
         patch.object(pipeline, "resolve", return_value=_cascade(LLMService())),
-        patch.object(pipeline, "LastLineWatch", wraps=LastLineWatch) as watch,
+        patch.object(pipeline, "AgentGoodbyeWatch", wraps=AgentGoodbyeWatch) as watch,
     ):
         call = await build_call(roulette, _Transport(), SETTINGS, test_case="postcode-1")
     watch.assert_called_once_with(frozenset({"lookup"}), call.over)
     with (
         patch.object(pipeline, "resolve", return_value=_cascade(LLMService())),
         patch.object(pipeline, "load_environment", return_value=_booking()),
-        patch.object(pipeline, "LastLineWatch", wraps=LastLineWatch) as watch,
+        patch.object(pipeline, "AgentGoodbyeWatch", wraps=AgentGoodbyeWatch) as watch,
     ):
         await build_call(load_cascade_agent("default", *REFERENCE), _Transport(), SETTINGS)
     watch.assert_not_called()
-
-
-async def test_the_gate_stops_the_callers_audio_after_their_line_and_keeps_their_next_word() -> (
-    None
-):
-    params = VADParams(start_secs=0.05, stop_secs=0.2, min_volume=0)
-    gate = CallerAudioGate(_Loud(params=params), stop_after_secs=0.3)
-    loud = InputAudioRawFrame(audio=b"\x00\x40" * 160, sample_rate=16000, num_channels=1)
-    quiet = InputAudioRawFrame(audio=b"\x00\x00" * 160, sample_rate=16000, num_channels=1)
-    down, up = await run_test(gate, frames_to_send=[loud] * 20 + [quiet] * 200 + [loud] * 20)
-    passed = [frame for frame in down if isinstance(frame, InputAudioRawFrame)]
-    silence = [frame for frame in passed if not any(frame.audio)]
-    assert len(passed) - len(silence) == 40
-    assert 20 <= len(silence) <= 70
-    assert all(any(frame.audio) for frame in passed[-20:])
-    assert [type(frame) for frame in up] == [
-        VADUserStartedSpeakingFrame,
-        VADUserStoppedSpeakingFrame,
-        VADUserStartedSpeakingFrame,
-    ]
-
-
-async def test_a_gate_passes_everything_until_the_caller_has_said_a_line() -> None:
-    gate = CallerAudioGate(_Loud(params=VADParams(min_volume=0)), stop_after_secs=0.3)
-    quiet = InputAudioRawFrame(audio=b"\x00\x00" * 160, sample_rate=16000, num_channels=1)
-    down, _ = await run_test(gate, frames_to_send=[quiet] * 100)
-    assert len(down) == 100
-
-
-class _Clock:
-    def __init__(self) -> None:
-        self.secs = 0.0
-
-    def __call__(self) -> int:
-        return int(self.secs * 1e9)
-
-
-async def _watched(
-    watch: CutInWatch, clock: _Clock, *steps: tuple[float, Frame]
-) -> dict[str, float | bool]:
-    for at, frame in steps:
-        clock.secs = at
-        await watch.on_push_frame(cast(FramePushed, SimpleNamespace(frame=frame, first_push=True)))
-    return watch.values()
-
-
-def _line(start: float, end: float) -> tuple[tuple[float, Frame], tuple[float, Frame]]:
-    return (start, VADUserStartedSpeakingFrame(start_secs=0)), (
-        end,
-        VADUserStoppedSpeakingFrame(stop_secs=0),
-    )
-
-
-async def test_the_watch_times_a_cut_in_and_the_agents_next_answer() -> None:
-    clock, over = _Clock(), asyncio.Event()
-    watch = CutInWatch(over, no_reply_after_secs=30, clock=clock)
-    values = await _watched(
-        watch,
-        clock,
-        (0, BotStartedSpeakingFrame()),
-        (2, BotStoppedSpeakingFrame()),
-        *_line(3, 6),
-        (6.6, BotStartedSpeakingFrame()),
-        (7.4, VADUserStartedSpeakingFrame(start_secs=0)),
-        (7.9, BotStoppedSpeakingFrame()),
-        (9.9, VADUserStoppedSpeakingFrame(stop_secs=0)),
-        (10.5, LLMFullResponseStartFrame()),
-        (11.1, BotStartedSpeakingFrame()),
-    )
-    assert watch.answering.is_set() and not over.is_set()
-    assert values == {
-        "cut_in.happened": True,
-        "cut_in.after_agent_audio_secs": pytest.approx(0.8),
-        "cut_in.agent_stopped_secs": pytest.approx(0.5),
-        "cut_in.replied": True,
-        "cut_in.reply_secs": pytest.approx(1.2),
-    }
-    await _watched(watch, clock, (13, LLMFullResponseEndFrame()), (14, BotStoppedSpeakingFrame()))
-    assert over.is_set()
-    watch.close()
-
-
-async def test_the_greeting_and_a_line_the_agent_waited_for_are_not_a_cut_in() -> None:
-    clock, over = _Clock(), asyncio.Event()
-    watch = CutInWatch(over, no_reply_after_secs=30, clock=clock)
-    values = await _watched(
-        watch,
-        clock,
-        (0, BotStartedSpeakingFrame()),
-        (1, VADUserStartedSpeakingFrame(start_secs=0)),
-        (2, BotStoppedSpeakingFrame()),
-        (3, VADUserStoppedSpeakingFrame(stop_secs=0)),
-        (4, BotStartedSpeakingFrame()),
-        (6, BotStoppedSpeakingFrame()),
-        *_line(8, 9),
-        (10, BotStartedSpeakingFrame()),
-    )
-    assert values == {"cut_in.happened": False}
-    assert not over.is_set()
-
-
-async def test_an_agent_that_never_answers_again_ends_the_call_at_the_deadline() -> None:
-    clock, over = _Clock(), asyncio.Event()
-    watch = CutInWatch(over, no_reply_after_secs=0.05, clock=clock)
-    values = await _watched(
-        watch,
-        clock,
-        *_line(0, 1),
-        (2, BotStartedSpeakingFrame()),
-        (2.4, VADUserStartedSpeakingFrame(start_secs=0)),
-        (2.6, BotStoppedSpeakingFrame()),
-        (4, VADUserStoppedSpeakingFrame(stop_secs=0)),
-    )
-    assert values["cut_in.replied"] is False and "cut_in.reply_secs" not in values
-    assert not over.is_set()
-    await asyncio.wait_for(over.wait(), 1)
-
-
-async def test_an_agent_that_talks_through_the_cut_in_is_told_apart() -> None:
-    clock, over = _Clock(), asyncio.Event()
-    watch = CutInWatch(over, clock=clock)
-    values = await _watched(
-        watch, clock, *_line(0, 1), (2, BotStartedSpeakingFrame()), *_line(2.4, 4)
-    )
-    assert values["cut_in.happened"] is True
-    assert "cut_in.agent_stopped_secs" not in values and values["cut_in.replied"] is False
-    await asyncio.sleep(0)
-    assert not over.is_set()
-
-
-async def test_a_triggered_cut_in_is_the_callers_first_line_after_it_is_armed() -> None:
-    clock, over = _Clock(), asyncio.Event()
-    watch = CutInWatch(over, triggered=True, clock=clock)
-    start = (*_line(0, 1), (2, BotStartedSpeakingFrame()))
-    assert await _watched(watch, clock, *start, *_line(2.2, 3)) == {"cut_in.happened": False}
-    watch.arm()
-    values = await _watched(watch, clock, (3.5, VADUserStartedSpeakingFrame(start_secs=0)))
-    assert values["cut_in.after_agent_audio_secs"] == pytest.approx(1.5)
-
-
-async def test_a_caller_who_never_cuts_in_ends_the_call_at_the_deadline() -> None:
-    clock, over = _Clock(), asyncio.Event()
-    watch = CutInWatch(over, triggered=True, no_reply_after_secs=0.05, clock=clock)
-    await _watched(watch, clock, *_line(0, 1), (2, BotStartedSpeakingFrame()))
-    watch.arm()
-    await asyncio.wait_for(over.wait(), 1)
-    assert watch.values() == {"cut_in.happened": False}
 
 
 async def test_a_scenario_with_call_settings_gets_the_gate_and_the_watch(tmp_path: Path) -> None:
@@ -565,7 +348,7 @@ async def test_a_scenario_with_call_settings_gets_the_gate_and_the_watch(tmp_pat
         call = await build_call(agent, _Transport(), SETTINGS, triggers_cut_in=True)
     inner = next(p for p in call.worker._pipeline._processors if isinstance(p, Pipeline))
     kinds = [type(p).__name__ for p in inner._processors]
-    assert "CallerAudioGate" in kinds and "LastWordWatch" not in kinds
+    assert "CallerAudioGate" in kinds and "CallerSpeechTimer" not in kinds
     assert call.cut_in is not None and call.cut_in.line == "Sorry, what was that?"
     assert call.cut_in_watch is not None
 
@@ -592,102 +375,3 @@ async def test_an_asset_agent_without_tools_takes_its_call_settings_and_any_test
     inner = next(p for p in call.worker._pipeline._processors if isinstance(p, Pipeline))
     assert "CallerAudioGate" in [type(p).__name__ for p in inner._processors]
     assert call.tool_calls is None and call.cut_in_watch is None
-
-
-def _cut_into() -> tuple[tuple[float, Frame], ...]:
-    return (
-        (0, BotStartedSpeakingFrame()),
-        (2, BotStoppedSpeakingFrame()),
-        *_line(3, 6),
-        (6.6, BotStartedSpeakingFrame()),
-        (7.4, VADUserStartedSpeakingFrame(start_secs=0)),
-        (7.9, BotStoppedSpeakingFrame()),
-    )
-
-
-async def test_the_old_answer_picking_up_after_a_pause_is_not_a_reply() -> None:
-    clock, over = _Clock(), asyncio.Event()
-    watch = CutInWatch(over, no_reply_after_secs=0.01, clock=clock)
-    values = await _watched(
-        watch,
-        clock,
-        *_cut_into(),
-        (8.3, BotStartedSpeakingFrame()),
-        (9.9, VADUserStoppedSpeakingFrame(stop_secs=0)),
-    )
-    assert values["cut_in.replied"] is False
-    await asyncio.wait_for(over.wait(), timeout=1)
-    watch.close()
-
-
-async def test_a_reply_counts_when_the_new_response_is_reported_after_its_audio() -> None:
-    clock, over = _Clock(), asyncio.Event()
-    watch = CutInWatch(over, no_reply_after_secs=30, clock=clock)
-    values = await _watched(
-        watch,
-        clock,
-        *_cut_into(),
-        (9.9, VADUserStoppedSpeakingFrame(stop_secs=0)),
-        (11.1, BotStartedSpeakingFrame()),
-        (11.3, LLMFullResponseStartFrame()),
-    )
-    assert values["cut_in.reply_secs"] == pytest.approx(1.2)
-    watch.close()
-
-
-async def test_a_reply_that_starts_before_the_caller_is_heard_to_stop_is_still_timed() -> None:
-    clock, over = _Clock(), asyncio.Event()
-    watch = CutInWatch(over, no_reply_after_secs=30, clock=clock)
-    values = await _watched(
-        watch,
-        clock,
-        *_cut_into(),
-        (10.0, LLMFullResponseStartFrame()),
-        (10.1, BotStartedSpeakingFrame()),
-        (10.2, VADUserStoppedSpeakingFrame(stop_secs=0.3)),
-    )
-    assert values["cut_in.replied"] is True
-    assert values["cut_in.reply_secs"] == pytest.approx(0.2)
-    watch.close()
-
-
-async def test_a_new_response_after_the_old_answer_paused_waits_for_its_own_audio() -> None:
-    clock, over = _Clock(), asyncio.Event()
-    watch = CutInWatch(over, no_reply_after_secs=30, clock=clock)
-    steps = (
-        *_cut_into(),
-        (8.3, BotStartedSpeakingFrame()),
-        (8.9, BotStoppedSpeakingFrame()),
-        (9.9, VADUserStoppedSpeakingFrame(stop_secs=0)),
-        (10.5, LLMFullResponseStartFrame()),
-    )
-    assert (await _watched(watch, clock, *steps))["cut_in.replied"] is False
-    values = await _watched(watch, clock, (11.1, BotStartedSpeakingFrame()))
-    assert values["cut_in.reply_secs"] == pytest.approx(1.2)
-    watch.close()
-
-
-async def test_a_disarmed_watch_takes_no_later_line_for_a_cut_in() -> None:
-    clock, over = _Clock(), asyncio.Event()
-    watch = CutInWatch(over, triggered=True, no_reply_after_secs=30, clock=clock)
-    await _watched(
-        watch, clock, (0, BotStartedSpeakingFrame()), (2, BotStoppedSpeakingFrame()), *_line(3, 6)
-    )
-    await _watched(watch, clock, (6.6, BotStartedSpeakingFrame()))
-    watch.arm()
-    watch.disarm()
-    values = await _watched(watch, clock, (9, BotStoppedSpeakingFrame()), *_line(10, 12))
-    assert values == {"cut_in.happened": False}
-
-
-async def test_a_line_after_the_agent_finished_reports_no_time_to_stop() -> None:
-    clock, over = _Clock(), asyncio.Event()
-    watch = CutInWatch(over, triggered=True, no_reply_after_secs=30, clock=clock)
-    await _watched(
-        watch, clock, (0, BotStartedSpeakingFrame()), (2, BotStoppedSpeakingFrame()), *_line(3, 6)
-    )
-    await _watched(watch, clock, (6.6, BotStartedSpeakingFrame()), (7, BotStoppedSpeakingFrame()))
-    watch.arm()
-    values = await _watched(watch, clock, (9, VADUserStartedSpeakingFrame(start_secs=0)))
-    assert values["cut_in.happened"] is True and "cut_in.agent_stopped_secs" not in values
-    watch.close()
