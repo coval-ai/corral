@@ -65,6 +65,7 @@ from corral.watchers import (
     CallerAudioGate,
     CallerSpeechTimer,
     CutInWatch,
+    LastSpeakerWatch,
 )
 
 OPENING_CUE = "The caller is on the line. Open the call the way your instructions say."
@@ -141,6 +142,7 @@ class Call:
     over: asyncio.Event = field(default_factory=asyncio.Event)
     cut_in: CutIn | None = None
     cut_in_watch: CutInWatch | None = None
+    last_speaker: LastSpeakerWatch | None = None
 
     def character_error_rates(self) -> dict[str, float]:
         """``<tool>.<argument>`` to its character error rate so far; empty with no checks."""
@@ -194,6 +196,7 @@ async def build_call(
     conversation_id: str | None = None,
     heard: Heard | None = None,
     triggers_cut_in: bool = False,
+    stays_up_when_silent: bool = False,
 ) -> Call:
     """One call on any transport: services, backend, pipeline, observer and the greeting.
 
@@ -207,6 +210,7 @@ async def build_call(
 
     A scenario's call.json sets conditions around the agent; see ``corral.call_settings``.
     ``triggers_cut_in`` says the caller will be asked to cut in, so the watch waits for that.
+    ``stays_up_when_silent`` leaves ending a call that has gone silent to whoever runs it.
     """
     services = resolve(agent.stack, agent.system_prompt, settings)
     conditions = (
@@ -278,6 +282,7 @@ async def build_call(
         if cut_in is not None
         else None
     )
+    last_speaker = LastSpeakerWatch()
     worker = PipelineWorker(
         Pipeline([transport.input(), *middle, transport.output(), aggregators.assistant()]),
         params=PipelineParams(
@@ -292,9 +297,11 @@ async def build_call(
             *([transcript] if transcript else []),
             *goodbye,
             *([cut_in_watch] if cut_in_watch else []),
+            last_speaker,
         ],
         processor_unusable_policy=ProcessorUnusablePolicy.CANCEL,
         idle_timeout_secs=IDLE_TIMEOUT_SECS,
+        cancel_on_idle_timeout=not stays_up_when_silent,
     )
 
     @worker.event_handler("on_pipeline_started")
@@ -314,7 +321,14 @@ async def build_call(
 
     expected = {t.schema.name: t.character_error_rate for t in handlers if t.character_error_rate}
     call = Call(
-        worker, observer, log if environment else None, expected, over, cut_in, cut_in_watch
+        worker,
+        observer,
+        log if environment else None,
+        expected,
+        over,
+        cut_in,
+        cut_in_watch,
+        last_speaker,
     )
 
     @worker.event_handler("on_pipeline_finished")

@@ -24,7 +24,7 @@ from pipecat.workers.runner import WorkerRunner
 
 from corral.agent import Agent
 from corral.call_settings import CutIn
-from corral.config import Settings, get_settings, remember
+from corral.config import HANG_UP_WAIT_SECS, Settings, get_settings, remember
 from corral.coval_api import (
     TERMINAL_STATUSES,
     CovalClient,
@@ -49,6 +49,7 @@ POLL_SECS = 2
 NOT_LIVE = frozenset({"PENDING", "IN QUEUE", "SKIPPED"})
 NEVER_STARTED = "Coval failed the simulation before we could join it"
 CALL_OVER = "The agent said its last line"
+SILENT_CALL = "The call went silent, so the caller was asked to hang up"
 
 
 class CallFailure(StrEnum):
@@ -56,6 +57,8 @@ class CallFailure(StrEnum):
 
     NEVER_STARTED = "never_started"
     WENT_SILENT = "went_silent"
+    AGENT_WENT_SILENT = "agent_went_silent"
+    CALLER_WENT_SILENT = "caller_went_silent"
     AGENT_LEFT_MID_CALL = "agent_left_mid_call"
     RELAY_BROKE = "relay_broke"
 
@@ -287,6 +290,7 @@ async def handle_simulation(
             tracer=tracer,
             conversation_id=simulation_id,
             triggers_cut_in=True,
+            stays_up_when_silent=True,
         )
         left: CallFailure | None = None
         try:
@@ -297,6 +301,9 @@ async def handle_simulation(
             failure = left or CallFailure.RELAY_BROKE
             await post_failure(settings, agent, request, simulation_id, failure)
             raise CallFailed(failure, str(error)) from error
+    if left is not None:
+        await post_failure(settings, agent, request, simulation_id, left)
+        raise CallFailed(left, SILENT_CALL)
     logger.info(f"Call {simulation_id} ended")
 
 
@@ -312,6 +319,27 @@ async def hang_up_when_over(over: asyncio.Event, connection: AudioConnection) ->
         logger.warning(f"Call {connection.simulation_id} wasn't hung up from here: {error}")
     else:
         logger.info(f"Call {connection.simulation_id}: asked the caller to hang up")
+
+
+def who_went_silent(call: Call | None) -> CallFailure:
+    """The side whose turn it was: the one who didn't speak last."""
+    last = call.last_speaker.last if call is not None and call.last_speaker is not None else None
+    if last == "caller":
+        return CallFailure.AGENT_WENT_SILENT
+    if last == "agent":
+        return CallFailure.CALLER_WENT_SILENT
+    return CallFailure.WENT_SILENT
+
+
+async def end_a_silent_call(
+    silent: asyncio.Event, over: asyncio.Event, worker: PipelineWorker
+) -> None:
+    """Once the call has gone silent, have the caller asked to hang up, so Coval ends the
+    call and keeps its recording. A call still up a while later is left the old way."""
+    await silent.wait()
+    over.set()
+    await asyncio.sleep(HANG_UP_WAIT_SECS)
+    await worker.cancel()
 
 
 async def cut_in_on_the_answer(
@@ -341,19 +369,23 @@ async def run_until_hangup(
     over: asyncio.Event | None = None,
     call: Call | None = None,
 ) -> CallFailure | None:
-    """Run the pipeline until Coval hangs up, or until the pipeline dies. Returns how the
-    pipeline left when it went first: silent past the idle timeout, or mid-call.
+    """Run the pipeline until Coval hangs up, or until the pipeline dies. Returns who went
+    silent when the call sat past the idle timeout, whoever hung up in the end, or that the
+    pipeline left mid-call.
 
     Leaving the relay before Coval ends the call is a failure the SDK raises, so
     a pipeline that dies mid-call fails the run rather than passing as a short
     conversation. A relay failure is raised here too, once the pipeline is down.
     """
-    silent = False
+    silent = asyncio.Event()
+    silent_side: CallFailure | None = None
+    over = over or asyncio.Event()
 
     @worker.event_handler("on_idle_timeout")
     async def _went_silent(_worker: PipelineWorker) -> None:
-        nonlocal silent
-        silent = True
+        nonlocal silent_side
+        silent_side = silent_side or who_went_silent(call)
+        silent.set()
 
     runner = WorkerRunner(handle_sigint=False)
     await runner.add_workers(worker)
@@ -362,10 +394,13 @@ async def run_until_hangup(
         connection.wait_closed(), name=f"relay-{connection.simulation_id}"
     )
     ending = asyncio.create_task(
-        hang_up_when_over(over or asyncio.Event(), connection),
+        hang_up_when_over(over, connection),
         name=f"ending-{connection.simulation_id}",
     )
-    asides = [ending]
+    silence = asyncio.create_task(
+        end_a_silent_call(silent, over, worker), name=f"silence-{connection.simulation_id}"
+    )
+    asides = [ending, silence]
     if call is not None and call.cut_in is not None and call.cut_in_watch is not None:
         cutting_in = cut_in_on_the_answer(call.cut_in_watch, call.cut_in, connection)
         asides.append(asyncio.create_task(cutting_in, name=f"cut-in-{connection.simulation_id}"))
@@ -377,8 +412,8 @@ async def run_until_hangup(
             await worker.cancel()
         if closing in done:
             await closing
-            return None
-        return CallFailure.WENT_SILENT if silent else CallFailure.AGENT_LEFT_MID_CALL
+            return silent_side
+        return silent_side or CallFailure.AGENT_LEFT_MID_CALL
     finally:
         # Reached on cancellation too: the pipeline has to come down with the handler,
         # or its provider connections stay open and shutdown hangs on them.
