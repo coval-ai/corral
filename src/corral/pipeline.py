@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import asyncio
 import time
-from collections import deque
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
@@ -18,22 +17,12 @@ from opentelemetry.trace import Tracer
 from pipecat.adapters.llm.schemas.function_schema import FunctionSchema
 from pipecat.audio.turn.smart_turn.local_smart_turn_v3 import LocalSmartTurnAnalyzerV3
 from pipecat.audio.vad.silero import SileroVADAnalyzer
-from pipecat.audio.vad.vad_analyzer import VADAnalyzer, VADParams
-from pipecat.audio.vad.vad_controller import VADController
+from pipecat.audio.vad.vad_analyzer import VADParams
 from pipecat.frames.frames import (
-    BotStartedSpeakingFrame,
-    BotStoppedSpeakingFrame,
     Frame,
-    FunctionCallResultFrame,
-    InputAudioRawFrame,
-    LLMFullResponseEndFrame,
-    LLMFullResponseStartFrame,
     LLMMessagesAppendFrame,
     LLMRunFrame,
-    VADUserStartedSpeakingFrame,
-    VADUserStoppedSpeakingFrame,
 )
-from pipecat.observers.base_observer import BaseObserver, FramePushed
 from pipecat.pipeline.pipeline import Pipeline
 from pipecat.pipeline.worker import PipelineParams, PipelineWorker, ProcessorUnusablePolicy
 from pipecat.processors.aggregators.llm_context import LLMContext
@@ -42,9 +31,7 @@ from pipecat.processors.aggregators.llm_response_universal import (
     LLMUserAggregatorParams,
 )
 from pipecat.processors.frame_processor import (
-    FrameDirection,
     FrameProcessor,
-    FrameProcessorSetup,
 )
 from pipecat.services.llm_service import FunctionCallParams, LLMService
 from pipecat.transports.base_transport import BaseTransport
@@ -72,11 +59,16 @@ from corral.observer import TurnLatencyObserver, models_by_modality
 from corral.scenarios import load_call_settings, load_environment, scenario_names
 from corral.tool_checks import CHARACTER_ERROR_RATE, character_error_rates, shown_values
 from corral.transcript import Heard, TranscriptRecorder
+from corral.watchers import (
+    CUT_IN_SPAN_NAME,
+    AgentGoodbyeWatch,
+    CallerAudioGate,
+    CallerSpeechTimer,
+    CutInWatch,
+)
 
 OPENING_CUE = "The caller is on the line. Open the call the way your instructions say."
 CALL_SPAN_NAME = "call"
-CUT_IN_SPAN_NAME = "cut_in"
-ONSET_PADDING_SECS = 0.3
 
 
 def silero() -> SileroVADAnalyzer:
@@ -131,281 +123,6 @@ def cascade_processors(
     output so it records what was actually said, and the caller places it.
     """
     return [stt, aggregators.user(), llm, tts]
-
-
-class LastWordWatch(FrameProcessor):
-    """Silero on the caller's audio as a stopwatch, not a switch.
-
-    A native model does its own turn-taking, but the observer still wants the
-    caller's last word on our clock, the same guess the cascade makes. The VAD
-    frames go upstream, where no turn strategy can act on them.
-    """
-
-    def __init__(self, analyzer: VADAnalyzer) -> None:
-        super().__init__()
-        self._analyzer = analyzer
-        self._vad = VADController(analyzer, audio_idle_timeout=0)
-        self._vad.add_event_handler("on_speech_started", self._started)
-        self._vad.add_event_handler("on_speech_stopped", self._stopped)
-
-    async def setup(self, setup: FrameProcessorSetup) -> None:
-        await super().setup(setup)
-        await self._vad.setup(setup)
-
-    async def cleanup(self) -> None:
-        await self._vad.cleanup()
-        await super().cleanup()
-
-    async def process_frame(self, frame: Frame, direction: FrameDirection) -> None:
-        await super().process_frame(frame, direction)
-        await self._pass_on(frame, direction)
-        if isinstance(frame, InputAudioRawFrame):
-            await self._vad.process_frame(frame)
-
-    async def _pass_on(self, frame: Frame, direction: FrameDirection) -> None:
-        await self.push_frame(frame, direction)
-
-    async def _started(self, _controller: VADController) -> None:
-        frame = VADUserStartedSpeakingFrame(start_secs=self._analyzer.params.start_secs)
-        await self.push_frame(frame, FrameDirection.UPSTREAM)
-
-    async def _stopped(self, _controller: VADController) -> None:
-        frame = VADUserStoppedSpeakingFrame(stop_secs=self._analyzer.params.stop_secs)
-        await self.push_frame(frame, FrameDirection.UPSTREAM)
-
-
-class CallerAudioGate(LastWordWatch):
-    """A LastWordWatch that stops passing the caller's audio on once they have been quiet for
-    ``stop_after_secs``, the way an app that only sends speech does, so the model gets no
-    more silence to wait in. Quiet is counted in audio, not on the clock.
-
-    The audio passes again when the caller speaks. Silero takes a moment to hear that, so
-    the last stretch held back goes first and the line keeps its first word.
-    """
-
-    def __init__(self, analyzer: VADAnalyzer, stop_after_secs: float) -> None:
-        super().__init__(analyzer)
-        self._stop_after_secs = stop_after_secs
-        self._kept_secs = analyzer.params.start_secs + ONSET_PADDING_SECS
-        self._quiet_secs: float | None = None
-        self._held: deque[InputAudioRawFrame] = deque()
-        self._held_secs = 0.0
-
-    async def _pass_on(self, frame: Frame, direction: FrameDirection) -> None:
-        if not isinstance(frame, InputAudioRawFrame) or self._quiet_secs is None:
-            await self.push_frame(frame, direction)
-            return
-        if self._quiet_secs < self._stop_after_secs:
-            await self.push_frame(frame, direction)
-        else:
-            self._held.append(frame)
-            self._held_secs += _secs(frame)
-            while self._held_secs - _secs(self._held[0]) >= self._kept_secs:
-                self._held_secs -= _secs(self._held.popleft())
-        self._quiet_secs += _secs(frame)
-
-    async def _started(self, _controller: VADController) -> None:
-        self._quiet_secs = None
-        held, self._held, self._held_secs = self._held, deque(), 0.0
-        for frame in held:
-            await self.push_frame(frame)
-        await super()._started(_controller)
-
-    async def _stopped(self, _controller: VADController) -> None:
-        self._quiet_secs = self._analyzer.params.stop_secs
-        await super()._stopped(_controller)
-
-
-def _secs(frame: InputAudioRawFrame) -> float:
-    return len(frame.audio) / (2 * frame.num_channels * frame.sample_rate)
-
-
-class LastLineWatch(BaseObserver):
-    """Sets ``over`` once a tool that ends the call has returned and the agent has said
-    its next line, start to finish: the model has finished the answer it began after the
-    tool returned, and that answer has stopped playing. A pause in the audio isn't the end
-    of the line while the model is still answering."""
-
-    def __init__(self, ending_tools: frozenset[str], over: asyncio.Event) -> None:
-        super().__init__()
-        self._ending_tools = ending_tools
-        self._over = over
-        self._returned = False
-        self._answering = False
-        self._answered = False
-        self._spoke = False
-        self._speaking = False
-
-    async def on_push_frame(self, data: FramePushed) -> None:
-        if not data.first_push:
-            return
-        match data.frame:
-            case FunctionCallResultFrame(function_name=name) if name in self._ending_tools:
-                self._returned = True
-            case LLMFullResponseStartFrame() if self._returned:
-                self._answering = True
-            case LLMFullResponseEndFrame() if self._answering:
-                self._answered = True
-            case BotStartedSpeakingFrame() if self._returned:
-                self._spoke = self._speaking = True
-            case BotStoppedSpeakingFrame():
-                self._speaking = False
-        if self._answered and self._spoke and not self._speaking:
-            self._over.set()
-
-
-class CutInWatch(BaseObserver):
-    """Times a caller's line that cuts into the agent's first answer, and what the agent
-    does next. It only watches: nothing here stops the agent or asks it to answer.
-
-    The first answer is the agent's first audio after the caller has said a line, so the
-    greeting doesn't count. ``answering`` is set when it starts. The cut-in is the caller's
-    next line after ``arm``, or, when nobody arms it, their first line that starts while
-    the agent is speaking. A reply is the agent's audio after it has stopped for the cut-in,
-    once the model has started a new response: the old answer picking up after a pause isn't
-    one.
-
-    With ``no_reply_after_secs``, ``over`` is set once the reply has finished, or that long
-    after the caller's line when no reply has started, or that long after ``arm`` when the
-    caller never cut in.
-    """
-
-    def __init__(
-        self,
-        over: asyncio.Event,
-        *,
-        triggered: bool = False,
-        no_reply_after_secs: float | None = None,
-        clock: Callable[[], int] = time.time_ns,
-    ) -> None:
-        super().__init__()
-        self.answering = asyncio.Event()
-        self._over = over
-        self._armed = not triggered
-        self._needs_overlap = not triggered
-        self._no_reply_after_secs = no_reply_after_secs
-        self._clock = clock
-        self._caller_lines = 0
-        self._speaking = False
-        self._last_stop: int | None = None
-        self._answer_start: int | None = None
-        self._cut_in_start: int | None = None
-        self._cut_in_end: int | None = None
-        self._agent_stopped: int | None = None
-        self._resumed: int | None = None
-        self._reply_start: int | None = None
-        self._generating = False
-        self._answered = False
-        self._deadline: asyncio.TimerHandle | None = None
-
-    def arm(self) -> None:
-        self._armed = True
-        self._wait_for_reply(self._no_reply_after_secs)
-
-    def disarm(self) -> None:
-        """The caller wasn't asked to cut in after all, so no later line is one."""
-        self._armed = False
-        self.close()
-
-    def _wait_for_reply(self, secs: float | None) -> None:
-        self.close()
-        if secs is not None:
-            self._deadline = asyncio.get_running_loop().call_later(max(0.0, secs), self._no_reply)
-
-    def close(self) -> None:
-        if self._deadline is not None:
-            self._deadline.cancel()
-            self._deadline = None
-
-    async def on_push_frame(self, data: FramePushed) -> None:
-        if not data.first_push:
-            return
-        now = self._clock()
-        match data.frame:
-            case VADUserStartedSpeakingFrame(start_secs=secs):
-                self._caller_started(now - int(secs * 1e9))
-            case VADUserStoppedSpeakingFrame(stop_secs=secs):
-                self._caller_stopped(now - int(secs * 1e9), secs)
-            case BotStartedSpeakingFrame():
-                self._speaking = True
-                if self._answer_start is None and self._caller_lines:
-                    self._answer_start = now
-                    self.answering.set()
-                elif self._agent_stopped is not None and self._reply_start is None:
-                    self._resumed = now
-                    self._confirm_reply()
-            case BotStoppedSpeakingFrame():
-                self._speaking = False
-                self._last_stop = now
-                if self._reply_start is None:
-                    self._resumed = None
-                if self._cut_in_start is not None and self._agent_stopped is None:
-                    self._agent_stopped = now
-            case LLMFullResponseStartFrame() if self._cut_in_start is not None:
-                self._generating = True
-                self._confirm_reply()
-            case LLMFullResponseEndFrame() if self._generating:
-                self._answered = True
-        replied = self._reply_start is not None and self._answered and not self._speaking
-        if replied and self._no_reply_after_secs is not None:
-            self._over.set()
-
-    def _confirm_reply(self) -> None:
-        if self._reply_start is None and self._generating and self._resumed is not None:
-            self._reply_start = self._resumed
-            self.close()
-            logger.info("The agent answered again after the cut-in")
-
-    def _caller_started(self, at: int) -> None:
-        if self._cut_in_start is not None:
-            if self._reply_start is None:
-                self._cut_in_end = None
-                self.close()
-            return
-        over_the_agent = self._speaking or (self._last_stop is not None and self._last_stop >= at)
-        if self._answer_start is None or not self._armed:
-            return
-        if over_the_agent or not self._needs_overlap:
-            self._cut_in_start = at
-            self.close()
-            if not self._speaking:
-                self._agent_stopped = self._last_stop
-            into = (at - self._answer_start) / 1e9
-            logger.info(f"The caller cut in {into:.1f} s into the agent's answer")
-
-    def _caller_stopped(self, at: int, heard_after_secs: float) -> None:
-        if self._cut_in_start is None:
-            self._caller_lines += 1
-            return
-        if self._cut_in_end is not None:
-            return
-        self._cut_in_end = at
-        if self._reply_start is None and self._no_reply_after_secs is not None:
-            self._wait_for_reply(self._no_reply_after_secs - heard_after_secs)
-
-    def _no_reply(self) -> None:
-        self._deadline = None
-        if self._reply_start is None:
-            what = "no answer after the cut-in" if self._cut_in_start else "the caller never cut in"
-            logger.info(f"Ending the call: {what}")
-            self._over.set()
-
-    def values(self) -> dict[str, float | bool]:
-        """What happened, for the ``cut_in`` span: whether the caller cut in and how far into
-        the answer, how long the agent took to stop, and whether and when it answered again,
-        counted from the end of the caller's line."""
-        if self._cut_in_start is None or self._answer_start is None:
-            return {"cut_in.happened": False}
-        values: dict[str, float | bool] = {
-            "cut_in.happened": True,
-            "cut_in.after_agent_audio_secs": (self._cut_in_start - self._answer_start) / 1e9,
-            "cut_in.replied": self._reply_start is not None,
-        }
-        if self._agent_stopped is not None and self._agent_stopped >= self._cut_in_start:
-            values["cut_in.agent_stopped_secs"] = (self._agent_stopped - self._cut_in_start) / 1e9
-        if self._reply_start is not None and self._cut_in_end is not None:
-            values["cut_in.reply_secs"] = (self._reply_start - self._cut_in_end) / 1e9
-        return values
 
 
 @dataclass(frozen=True)
@@ -530,12 +247,12 @@ async def build_call(
             )
         case NativeService(model):
             _register(model, handlers, log)
-            last_word = (
+            caller_speech = (
                 CallerAudioGate(silero(), caller_audio.stop_after_caller_secs)
                 if caller_audio is not None
-                else LastWordWatch(silero())
+                else CallerSpeechTimer(silero())
             )
-            middle = [last_word, aggregators.user(), model]
+            middle = [caller_speech, aggregators.user(), model]
             observer = TurnLatencyObserver(
                 attributes=tags,
                 models=stages,
@@ -549,7 +266,7 @@ async def build_call(
     )
     over = asyncio.Event()
     ending_tools = frozenset(tool.schema.name for tool in handlers if tool.ends_call)
-    last_line = [LastLineWatch(ending_tools, over)] if ending_tools else []
+    goodbye = [AgentGoodbyeWatch(ending_tools, over)] if ending_tools else []
     cut_in = conditions.cut_in if conditions else None
     end_call = conditions.end_call if conditions else None
     cut_in_watch = (
@@ -573,7 +290,7 @@ async def build_call(
         observers=[
             observer,
             *([transcript] if transcript else []),
-            *last_line,
+            *goodbye,
             *([cut_in_watch] if cut_in_watch else []),
         ],
         processor_unusable_policy=ProcessorUnusablePolicy.CANCEL,

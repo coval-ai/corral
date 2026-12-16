@@ -26,9 +26,9 @@ from corral.call_settings import CutIn
 from corral.config import Settings
 from corral.coval_api import CovalClient
 from corral.coval_sdk import SDK_SAMPLE_RATE_HZ, CovalSdkTransport
-from corral.pipeline import CutInWatch
 from corral.scenarios import Suite, require_suite
 from corral.suite import SuiteIds, WorkspaceChoice
+from corral.watchers import CutInWatch
 
 REFERENCE = ("deepgram/nova-3", "openai/gpt-4.1", "elevenlabs/eleven_flash_v2")
 CHUNK = SDK_SAMPLE_RATE_HZ * 2 * 40 // 1000
