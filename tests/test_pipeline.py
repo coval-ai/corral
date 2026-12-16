@@ -304,6 +304,7 @@ async def test_a_model_that_can_no_longer_do_its_job_or_goes_quiet_ends_the_call
         call = await build_call(agent, _Transport(), SETTINGS, test_case="already-booked")
     assert call.worker._processor_unusable_policy is ProcessorUnusablePolicy.CANCEL
     assert call.worker._idle_timeout_secs == 120
+    assert call.worker._cancel_on_idle_timeout
 
 
 async def test_an_asset_agent_gets_its_tools_from_the_assets_and_scores_the_lookup() -> None:

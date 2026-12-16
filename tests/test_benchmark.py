@@ -3,16 +3,18 @@
 
 import asyncio
 import json
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator, AsyncIterator
+from contextlib import asynccontextmanager
 from dataclasses import replace
 from datetime import date, datetime
 from functools import partial
+from types import SimpleNamespace
 from typing import Any, cast
 from unittest.mock import patch
 
 import httpx
 import pytest
-from coval_agent_sdk import AudioConnection
+from coval_agent_sdk import AudioConnection, CovalVoiceClient
 from coval_agent_sdk.errors import CovalError
 from pipecat.frames.frames import Frame, InputAudioRawFrame, OutputAudioRawFrame
 from pipecat.pipeline.pipeline import Pipeline
@@ -26,6 +28,7 @@ from corral.call_settings import CutIn
 from corral.config import Settings
 from corral.coval_api import CovalClient
 from corral.coval_sdk import SDK_SAMPLE_RATE_HZ, CovalSdkTransport
+from corral.pipeline import Call
 from corral.scenarios import Suite, require_suite
 from corral.suite import SuiteIds, WorkspaceChoice
 from corral.watchers import CutInWatch
@@ -51,8 +54,12 @@ class _Connection:
 
     simulation_id = "S1"
 
-    def __init__(self, hangs_up: bool = True, takes_hangups: bool = True) -> None:
+    def __init__(
+        self, hangs_up: bool = True, takes_hangups: bool = True, hangs_up_when_asked: bool = False
+    ) -> None:
         self.closed = False
+        self.asked = asyncio.Event()
+        self.hangs_up_when_asked = hangs_up_when_asked
         self.hangups: list[str | None] = []
         self.spoken: list[str | None] = []
         self.takes_hangups = takes_hangups
@@ -61,9 +68,12 @@ class _Connection:
         self.hangs_up = hangs_up
 
     async def wait_closed(self) -> None:
-        await self.enough.wait()
-        if not self.hangs_up:
-            await asyncio.Event().wait()
+        if self.hangs_up_when_asked:
+            await self.asked.wait()
+        else:
+            await self.enough.wait()
+            if not self.hangs_up:
+                await asyncio.Event().wait()
         self.closed = True
 
     async def receive_audio(self) -> AsyncIterator[bytes]:
@@ -86,6 +96,7 @@ class _Connection:
         self.hangups.append(reason)
         if not self.takes_hangups:
             raise CovalError("the session does not advertise persona_end_conversation")
+        self.asked.set()
         return True
 
 
@@ -126,6 +137,87 @@ async def test_a_pipeline_that_goes_first_says_whether_it_went_silent() -> None:
 
     assert await leave(0.2) is benchmark.CallFailure.WENT_SILENT
     assert await leave(None) is benchmark.CallFailure.AGENT_LEFT_MID_CALL
+
+
+async def test_a_silent_call_asks_the_caller_to_hang_up_and_leaves_if_they_do_not() -> None:
+    async def silent_call(hangs_up_when_asked: bool) -> tuple[Any, list[str | None], bool]:
+        connection = _Connection(hangs_up=False, hangs_up_when_asked=hangs_up_when_asked)
+        transport = CovalSdkTransport()
+        transport.attach(cast(AudioConnection, connection))
+        worker = PipelineWorker(
+            Pipeline([transport.input(), transport.output()]),
+            params=PipelineParams(
+                audio_in_sample_rate=SDK_SAMPLE_RATE_HZ, audio_out_sample_rate=SDK_SAMPLE_RATE_HZ
+            ),
+            idle_timeout_secs=0.2,
+            cancel_on_idle_timeout=False,
+        )
+        with patch.object(benchmark, "HANG_UP_WAIT_SECS", 0.2):
+            left = await asyncio.wait_for(
+                benchmark.run_until_hangup(worker, cast(AudioConnection, connection)), 10
+            )
+        return left, connection.hangups, connection.closed
+
+    silent = benchmark.CallFailure.WENT_SILENT
+    assert await silent_call(True) == (silent, [benchmark.CALL_OVER], True)
+    assert await silent_call(False) == (silent, [benchmark.CALL_OVER], False)
+
+
+def test_the_side_that_went_silent_is_the_one_who_did_not_speak_last() -> None:
+    def went_silent(last: str | None) -> benchmark.CallFailure:
+        call = SimpleNamespace(last_speaker=SimpleNamespace(last=last))
+        return benchmark.who_went_silent(cast(Call, call))
+
+    assert went_silent("caller") is benchmark.CallFailure.AGENT_WENT_SILENT
+    assert went_silent("agent") is benchmark.CallFailure.CALLER_WENT_SILENT
+    assert went_silent(None) is benchmark.CallFailure.WENT_SILENT
+    assert benchmark.who_went_silent(None) is benchmark.CallFailure.WENT_SILENT
+
+
+async def test_a_silent_call_the_caller_hung_up_is_still_reported_as_failed() -> None:
+    posted: list[benchmark.CallFailure] = []
+
+    class _Sdk:
+        @asynccontextmanager
+        async def connect(self, simulation_id: str) -> AsyncGenerator[_Connection]:
+            yield _Connection()
+
+    @asynccontextmanager
+    async def no_tracing(*_: Any) -> AsyncGenerator[None]:
+        yield None
+
+    async def built(*_: Any, **__: Any) -> SimpleNamespace:
+        return SimpleNamespace(worker=None, over=asyncio.Event())
+
+    async def went_silent(*_: Any) -> benchmark.CallFailure:
+        return benchmark.CallFailure.AGENT_WENT_SILENT
+
+    async def post_failure(*args: Any) -> None:
+        posted.append(args[-1])
+
+    async def post_simulation(*_: Any) -> None:
+        return None
+
+    agent = load_native_agent("default", "openai/gpt-realtime-2.1")
+    with (
+        patch.object(benchmark, "tracing", no_tracing),
+        patch.object(benchmark, "build_call", built),
+        patch.object(benchmark, "run_until_hangup", went_silent),
+        patch.object(benchmark, "post_failure", post_failure),
+        patch.object(benchmark, "post_simulation", post_simulation),
+        pytest.raises(benchmark.CallFailed) as failed,
+    ):
+        await benchmark.handle_simulation(
+            cast(CovalVoiceClient, _Sdk()),
+            cast(CovalClient, _Repeats()),
+            agent,
+            COLLECTING,
+            _assets_request(),
+            "calm",
+            "R1-S1",
+        )
+    assert failed.value.failure is benchmark.CallFailure.AGENT_WENT_SILENT
+    assert posted == [benchmark.CallFailure.AGENT_WENT_SILENT]
 
 
 async def test_the_caller_is_asked_to_hang_up_once_the_call_is_over() -> None:
