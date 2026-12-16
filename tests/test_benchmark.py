@@ -163,6 +163,36 @@ async def test_a_silent_call_asks_the_caller_to_hang_up_and_leaves_if_they_do_no
     assert await silent_call(False) == (silent, [benchmark.CALL_OVER], False)
 
 
+async def test_who_went_silent_is_decided_when_the_silence_is_noticed_not_after() -> None:
+    last_speaker = SimpleNamespace(last="agent")
+
+    class _SaysGoodbye(_Connection):
+        async def trigger_persona_end_conversation(self, reason: str | None = None) -> bool:
+            last_speaker.last = "caller"
+            return await super().trigger_persona_end_conversation(reason)
+
+    connection = _SaysGoodbye(hangs_up=False, hangs_up_when_asked=True)
+    transport = CovalSdkTransport()
+    transport.attach(cast(AudioConnection, connection))
+    worker = PipelineWorker(
+        Pipeline([transport.input(), transport.output()]),
+        params=PipelineParams(
+            audio_in_sample_rate=SDK_SAMPLE_RATE_HZ, audio_out_sample_rate=SDK_SAMPLE_RATE_HZ
+        ),
+        idle_timeout_secs=0.2,
+        cancel_on_idle_timeout=False,
+    )
+    call = SimpleNamespace(last_speaker=last_speaker, cut_in=None, cut_in_watch=None)
+    left = await asyncio.wait_for(
+        benchmark.run_until_hangup(
+            worker, cast(AudioConnection, connection), None, cast(Call, call)
+        ),
+        10,
+    )
+    assert last_speaker.last == "caller"
+    assert left is benchmark.CallFailure.CALLER_WENT_SILENT
+
+
 def test_the_side_that_went_silent_is_the_one_who_did_not_speak_last() -> None:
     def went_silent(last: str | None) -> benchmark.CallFailure:
         call = SimpleNamespace(last_speaker=SimpleNamespace(last=last))
