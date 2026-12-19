@@ -18,7 +18,7 @@ from collections.abc import Generator
 
 import miniaudio
 from loguru import logger
-from pipecat.frames.frames import InputAudioRawFrame, OutputAudioRawFrame, StartFrame
+from pipecat.frames.frames import Frame, InputAudioRawFrame, OutputAudioRawFrame, StartFrame
 from pipecat.processors.frame_processor import FrameProcessor, FrameProcessorSetup
 from pipecat.transports.base_input import BaseInputTransport
 from pipecat.transports.base_output import BaseOutputTransport
@@ -149,7 +149,9 @@ class _Speakers(BaseOutputTransport):
             self._device = None
         self._canceller.close()
 
-    async def write_audio_frame(self, frame: OutputAudioRawFrame) -> bool:
+    async def write_frame(self, frame: Frame) -> bool:
+        if not isinstance(frame, OutputAudioRawFrame):
+            return False
         if self._playout is None:
             return False
         self._canceller.played(frame.audio, frame.sample_rate)

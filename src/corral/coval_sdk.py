@@ -16,7 +16,7 @@ import asyncio
 from coval_agent_sdk import AudioConnection
 from coval_agent_sdk.errors import CovalError
 from loguru import logger
-from pipecat.frames.frames import InputAudioRawFrame, OutputAudioRawFrame, StartFrame
+from pipecat.frames.frames import Frame, InputAudioRawFrame, OutputAudioRawFrame, StartFrame
 from pipecat.processors.frame_processor import FrameProcessor
 from pipecat.transports.base_input import BaseInputTransport
 from pipecat.transports.base_output import BaseOutputTransport
@@ -68,7 +68,9 @@ class _Output(BaseOutputTransport):
         await super().start(frame)
         await self.set_transport_ready(frame)
 
-    async def write_audio_frame(self, frame: OutputAudioRawFrame) -> bool:
+    async def write_frame(self, frame: Frame) -> bool:
+        if not isinstance(frame, OutputAudioRawFrame):
+            return False
         connection = self._transport.connection
         if connection.closed:
             return False
