@@ -41,6 +41,7 @@ KEYS: dict[str, Any] = {
     "rime_api_key": "rm",
     "alibaba_api_key": "al",
     "phonic_api_key": "ph",
+    "polyai_api_key": "pa",
 }
 ALL_KEYS = Settings(_env_file=None, **KEYS)
 OK = httpx.MockTransport(lambda _request: httpx.Response(200))
@@ -87,6 +88,8 @@ def vendors_answer(request: httpx.Request) -> httpx.Response:
     """Every key GET and model GET is fine, and the two listings hold corral's models."""
     if request.url.host in ("api.resia.ai", "prism.api.rime.ai"):
         return httpx.Response(400)
+    if request.url.host == "api.us.poly.ai":
+        return httpx.Response(404)
     if request.url.host == "api.soniox.com" and request.url.path == "/v1/models":
         return httpx.Response(200, json=SONIOX_LISTING)
     if request.url.host == "api.elevenlabs.io" and request.url.path == "/v1/models":
