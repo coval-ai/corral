@@ -46,6 +46,7 @@ class Settings(BaseSettings):
     rime_api_key: SecretStr | None = None
     alibaba_api_key: SecretStr | None = None
     phonic_api_key: SecretStr | None = None
+    polyai_api_key: SecretStr | None = None
 
     coval_api_key: SecretStr | None = None
     coval_api_base: str = "https://api.coval.dev/v1"

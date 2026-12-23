@@ -280,6 +280,17 @@ VENDORS: dict[str, Vendor] = {
             ),
         },
     ),
+    "polyai": Vendor(
+        "polyai_api_key",
+        KeyTakenProbe("https://api.us.poly.ai/v1/realtime", 404),
+        s2s={
+            "realtime": S2sApi(
+                "pipecat.services.openai.realtime.llm:OpenAIRealtimeLLMService",
+                OPENAI_REALTIME_PROTOCOL,
+                base_url="wss://api.us.poly.ai/v1/realtime",
+            )
+        },
+    ),
     "resia": Vendor(
         "resia_api_key",
         KeyTakenProbe("https://api.resia.ai/v1/live/sessions", 400),

@@ -54,6 +54,7 @@ KEYS: dict[str, Any] = {
     "rime_api_key": "rm",
     "alibaba_api_key": "al",
     "phonic_api_key": "ph",
+    "polyai_api_key": "pa",
 }
 
 
@@ -384,6 +385,14 @@ async def test_phonic_is_configured_like_its_coval_agent_and_plays_only_the_agen
     ]
 
 
+def test_polyai_runs_on_the_openai_realtime_service_at_polyais_address() -> None:
+    agent = load_native_agent("default", "polyai/dialog-rsn-1")
+    polyai = models.resolve(agent.stack, "x", Settings(_env_file=None, **KEYS))
+    assert isinstance(polyai, models.NativeService)
+    assert polyai.model.base_url == "wss://api.us.poly.ai/v1/realtime?model=dialog-rsn-1"
+    assert polyai.model.api_key == "pa"
+
+
 async def test_rime_prism_runs_on_rimes_client_with_our_key_and_closes_it() -> None:
     agent = load_native_agent("default", "rime/prism")
     prism = models.resolve(agent.stack, "x", Settings(_env_file=None, **KEYS))
@@ -438,6 +447,7 @@ def test_a_bad_provider_or_a_missing_key_fails_before_anything_connects() -> Non
         "google",
         "openai",
         "phonic",
+        "polyai",
         "resia",
         "rime",
         "xai",
@@ -449,6 +459,8 @@ def test_every_vendor_check_sends_its_key_the_way_that_vendor_wants() -> None:
 
     def record(request: httpx.Request) -> httpx.Response:
         seen[request.url.host] = request
+        if request.url.host == "api.us.poly.ai":
+            return httpx.Response(404)
         taken = request.url.host in ("api.resia.ai", "prism.api.rime.ai")
         return httpx.Response(400 if taken else 200)
 
@@ -463,6 +475,7 @@ def test_every_vendor_check_sends_its_key_the_way_that_vendor_wants() -> None:
     assert seen["api.x.ai"].headers["Authorization"] == "Bearer xa"
     assert seen["api.resia.ai"].headers["Authorization"] == "Bearer rs"
     assert seen["prism.api.rime.ai"].headers["Authorization"] == "Bearer rm"
+    assert seen["api.us.poly.ai"].headers["Authorization"] == "Bearer pa"
     assert all(request.method == "GET" and not request.url.query for request in seen.values())
 
 
