@@ -389,6 +389,7 @@ def test_polyai_runs_on_the_openai_realtime_service_at_polyais_address() -> None
     agent = load_native_agent("default", "polyai/dialog-rsn-1")
     polyai = models.resolve(agent.stack, "x", Settings(_env_file=None, **KEYS))
     assert isinstance(polyai, models.NativeService)
+    assert isinstance(polyai.model, OpenAIRealtimeLLMService)
     assert polyai.model.base_url == "wss://api.us.poly.ai/v1/realtime?model=dialog-rsn-1"
     assert polyai.model.api_key == "pa"
 
