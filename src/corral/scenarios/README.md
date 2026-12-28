@@ -22,8 +22,42 @@ and which caller conditions make agents mishear.
 same thing however it's called, and a test case swaps in different answers.
 Every call gets its own fake backend from it, so calls can't see each other.
 
-When you need answers that depend on the arguments, or state that changes
-after a write, a scenario in this directory can ship a `tools.py` instead. It
+`tools.json` can also give each call a small database and check it at the end:
+
+```json
+{
+  "tools": [{
+    "name": "reserve_book",
+    "description": "Reserve a book for a member.",
+    "parameters": {"title": "string", "member": "string"},
+    "adds_row_to": "reservations",
+    "fails_first_calls": 1,
+    "failure": {"error": "The catalogue is busy."}
+  }],
+  "responses": {"reserve_book": {"ok": true}},
+  "database": {"reservations": []},
+  "checks": [
+    {"name": "reserved", "table": "reservations", "where": {"title": "dune"}},
+    {"name": "tried_again", "tool": "reserve_book", "calls_at_least": 2}
+  ]
+}
+```
+
+- `database` is each table's rows at the start of every call.
+- `adds_row_to` adds the call's arguments to that table as one row.
+- `fails_first_calls` makes that many calls answer `failure` and change nothing.
+- A check on a `table` holds when exactly `count` rows (1 unless you say) hold
+  every value in `where`. A row holds a value when its own contains it, whatever
+  the case and spacing.
+- A check on a `tool` holds when the agent called it at least `calls_at_least`
+  times, failed calls included.
+
+When the call ends the results go to Coval on a span named `task`: `task.passed`
+is 1 when every check held, and each check has its own `check.<name>`, 1 or 0.
+Read them with custom trace metrics in `coval.json`.
+
+When you need answers that depend on the arguments, a scenario in this
+directory can ship a `tools.py` instead. It
 has one function, `environment()`, that returns the backend for one call: a
 list of tools, `start(test_case)` to seed it, `finish()` to clean up. Handlers
 take the arguments as a dict and return the result. They never see Pipecat.

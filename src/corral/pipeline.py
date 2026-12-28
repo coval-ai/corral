@@ -70,6 +70,7 @@ from corral.watchers import (
 
 OPENING_CUE = "The caller is on the line. Open the call the way your instructions say."
 CALL_SPAN_NAME = "call"
+TASK_SPAN_NAME = "task"
 
 
 def silero() -> SileroVADAnalyzer:
@@ -335,8 +336,13 @@ async def build_call(
     async def _finish(_worker: PipelineWorker, _frame: Frame) -> None:
         if transcript is not None:
             transcript.finish()
+        checks = environment.check_results() if isinstance(environment, JsonEnvironment) else {}
         if environment is not None:
             await environment.finish()
+        if tracer is not None and checks:
+            passed = {f"check.{name}": float(held) for name, held in checks.items()}
+            task = {"task.passed": float(all(checks.values())), **passed}
+            tracer.start_span(TASK_SPAN_NAME, attributes={**tags, **task}).end()
         if tracer is not None and expected:
             values: dict[str, float | str] = {**call.character_error_rates(), **call.shown_values()}
             tracer.start_span(CHARACTER_ERROR_RATE, attributes={**tags, **values}).end()

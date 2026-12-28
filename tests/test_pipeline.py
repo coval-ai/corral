@@ -266,6 +266,48 @@ async def test_a_finished_call_sends_each_checked_arguments_character_error_rate
     assert rates.attributes["agent"] == call.observer._attributes["agent"]
 
 
+async def test_a_finished_call_sends_whether_each_check_held() -> None:
+    spec = ToolsFile(
+        tools=[
+            {
+                "name": "reserve_book",
+                "description": "Reserve a book.",
+                "parameters": {"title": "string"},
+                "adds_row_to": "reservations",
+            }
+        ],
+        responses={"reserve_book": {"ok": True}},
+        database={"reservations": []},
+        checks=[
+            {"name": "reserved", "table": "reservations", "where": {"title": "dune"}},
+            {"name": "tried_again", "tool": "reserve_book", "calls_at_least": 2},
+        ],
+    )
+    exporter = InMemorySpanExporter()
+    provider = TracerProvider()
+    provider.add_span_processor(SimpleSpanProcessor(exporter))
+    llm = LLMService()
+    with (
+        patch.object(pipeline, "resolve", return_value=_cascade(llm)),
+        patch.object(pipeline, "load_environment", return_value=JsonEnvironment(spec)),
+    ):
+        call = await build_call(
+            load_cascade_agent("default", *REFERENCE),
+            _Transport(),
+            SETTINGS,
+            tracer=provider.get_tracer(__name__),
+        )
+    await cast(Any, llm._functions["reserve_book"]).handler(_params({"title": "Dune"}, []))
+    await call.worker._call_event_handler("on_pipeline_finished", None)
+    await call.worker.cleanup()
+    (task,) = [s for s in exporter.get_finished_spans() if s.name == "task"]
+    assert task.attributes is not None
+    assert task.attributes["check.reserved"] == 1.0
+    assert task.attributes["check.tried_again"] == 0.0
+    assert task.attributes["task.passed"] == 0.0
+    assert task.attributes["agent"] == call.observer._attributes["agent"]
+
+
 async def test_a_finished_call_sends_a_span_from_start_to_finish() -> None:
     exporter = InMemorySpanExporter()
     provider = TracerProvider()
