@@ -16,7 +16,7 @@ dependencies = [
     "opentelemetry-sdk>=1.30",
     "opentelemetry-exporter-otlp-proto-http>=1.45.1",
     "pipecat-ai[deepgram,elevenlabs,google,openai,rime,silero,soniox]==1.19.0",
-    "coval-agent-sdk>=0.5.0,<0.6",
+    "coval-agent-sdk>=0.5.0,<0.9",
     "google-auth[requests]>=2.62.0",
 ]
 
