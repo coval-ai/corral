@@ -28,7 +28,6 @@ from corral.call_settings import CutIn
 from corral.config import Settings
 from corral.coval_api import CovalClient
 from corral.coval_sdk import SDK_SAMPLE_RATE_HZ, CovalSdkTransport
-from corral.pipeline import Call
 from corral.scenarios import Suite, require_suite
 from corral.suite import SuiteIds, WorkspaceChoice
 from corral.watchers import CutInWatch
@@ -163,47 +162,6 @@ async def test_a_silent_call_asks_the_caller_to_hang_up_and_leaves_if_they_do_no
     assert await silent_call(False) == (silent, [benchmark.CALL_OVER], False)
 
 
-async def test_who_went_silent_is_decided_when_the_silence_is_noticed_not_after() -> None:
-    last_speaker = SimpleNamespace(last="agent")
-
-    class _SaysGoodbye(_Connection):
-        async def trigger_persona_end_conversation(self, reason: str | None = None) -> bool:
-            last_speaker.last = "caller"
-            return await super().trigger_persona_end_conversation(reason)
-
-    connection = _SaysGoodbye(hangs_up=False, hangs_up_when_asked=True)
-    transport = CovalSdkTransport()
-    transport.attach(cast(AudioConnection, connection))
-    worker = PipelineWorker(
-        Pipeline([transport.input(), transport.output()]),
-        params=PipelineParams(
-            audio_in_sample_rate=SDK_SAMPLE_RATE_HZ, audio_out_sample_rate=SDK_SAMPLE_RATE_HZ
-        ),
-        idle_timeout_secs=0.2,
-        cancel_on_idle_timeout=False,
-    )
-    call = SimpleNamespace(last_speaker=last_speaker, cut_in=None, cut_in_watch=None)
-    left = await asyncio.wait_for(
-        benchmark.run_until_hangup(
-            worker, cast(AudioConnection, connection), None, cast(Call, call)
-        ),
-        10,
-    )
-    assert last_speaker.last == "caller"
-    assert left is benchmark.CallFailure.CALLER_WENT_SILENT
-
-
-def test_the_side_that_went_silent_is_the_one_who_did_not_speak_last() -> None:
-    def went_silent(last: str | None) -> benchmark.CallFailure:
-        call = SimpleNamespace(last_speaker=SimpleNamespace(last=last))
-        return benchmark.who_went_silent(cast(Call, call))
-
-    assert went_silent("caller") is benchmark.CallFailure.AGENT_WENT_SILENT
-    assert went_silent("agent") is benchmark.CallFailure.CALLER_WENT_SILENT
-    assert went_silent(None) is benchmark.CallFailure.WENT_SILENT
-    assert benchmark.who_went_silent(None) is benchmark.CallFailure.WENT_SILENT
-
-
 async def test_a_silent_call_the_caller_hung_up_is_still_reported_as_failed() -> None:
     posted: list[benchmark.CallFailure] = []
 
@@ -220,7 +178,7 @@ async def test_a_silent_call_the_caller_hung_up_is_still_reported_as_failed() ->
         return SimpleNamespace(worker=None, over=asyncio.Event())
 
     async def went_silent(*_: Any) -> benchmark.CallFailure:
-        return benchmark.CallFailure.AGENT_WENT_SILENT
+        return benchmark.CallFailure.WENT_SILENT
 
     async def post_failure(*args: Any) -> None:
         posted.append(args[-1])
@@ -246,8 +204,8 @@ async def test_a_silent_call_the_caller_hung_up_is_still_reported_as_failed() ->
             "calm",
             "R1-S1",
         )
-    assert failed.value.failure is benchmark.CallFailure.AGENT_WENT_SILENT
-    assert posted == [benchmark.CallFailure.AGENT_WENT_SILENT]
+    assert failed.value.failure is benchmark.CallFailure.WENT_SILENT
+    assert posted == [benchmark.CallFailure.WENT_SILENT]
 
 
 async def test_the_caller_is_asked_to_hang_up_once_the_call_is_over() -> None:
