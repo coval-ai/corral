@@ -57,8 +57,6 @@ class CallFailure(StrEnum):
 
     NEVER_STARTED = "never_started"
     WENT_SILENT = "went_silent"
-    AGENT_WENT_SILENT = "agent_went_silent"
-    CALLER_WENT_SILENT = "caller_went_silent"
     AGENT_LEFT_MID_CALL = "agent_left_mid_call"
     RELAY_BROKE = "relay_broke"
 
@@ -321,16 +319,6 @@ async def hang_up_when_over(over: asyncio.Event, connection: AudioConnection) ->
         logger.info(f"Call {connection.simulation_id}: asked the caller to hang up")
 
 
-def who_went_silent(call: Call | None) -> CallFailure:
-    """The side whose turn it was: the one who didn't speak last."""
-    last = call.last_speaker.last if call is not None and call.last_speaker is not None else None
-    if last == "caller":
-        return CallFailure.AGENT_WENT_SILENT
-    if last == "agent":
-        return CallFailure.CALLER_WENT_SILENT
-    return CallFailure.WENT_SILENT
-
-
 async def end_a_silent_call(
     silent: asyncio.Event, over: asyncio.Event, worker: PipelineWorker
 ) -> None:
@@ -369,22 +357,22 @@ async def run_until_hangup(
     over: asyncio.Event | None = None,
     call: Call | None = None,
 ) -> CallFailure | None:
-    """Run the pipeline until Coval hangs up, or until the pipeline dies. Returns who went
-    silent when the call sat past the idle timeout, whoever hung up in the end, or that the
-    pipeline left mid-call.
+    """Run the pipeline until Coval hangs up, or until the pipeline dies. Returns that the
+    call went silent when it sat past the idle timeout, whoever hung up in the end, or that
+    the pipeline left mid-call.
 
     Leaving the relay before Coval ends the call is a failure the SDK raises, so
     a pipeline that dies mid-call fails the run rather than passing as a short
     conversation. A relay failure is raised here too, once the pipeline is down.
     """
     silent = asyncio.Event()
-    silent_side: CallFailure | None = None
+    went_silent: CallFailure | None = None
     over = over or asyncio.Event()
 
     @worker.event_handler("on_idle_timeout")
     async def _went_silent(_worker: PipelineWorker) -> None:
-        nonlocal silent_side
-        silent_side = silent_side or who_went_silent(call)
+        nonlocal went_silent
+        went_silent = CallFailure.WENT_SILENT
         silent.set()
 
     runner = WorkerRunner(handle_sigint=False)
@@ -412,8 +400,8 @@ async def run_until_hangup(
             await worker.cancel()
         if closing in done:
             await closing
-            return silent_side
-        return silent_side or CallFailure.AGENT_LEFT_MID_CALL
+            return went_silent
+        return went_silent or CallFailure.AGENT_LEFT_MID_CALL
     finally:
         # Reached on cancellation too: the pipeline has to come down with the handler,
         # or its provider connections stay open and shutdown hangs on them.

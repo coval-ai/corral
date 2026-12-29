@@ -7,7 +7,6 @@ from corral.watchers.agent_goodbye import AgentGoodbyeWatch
 from corral.watchers.caller_audio_gate import CallerAudioGate
 from corral.watchers.caller_speech import CallerSpeechTimer
 from corral.watchers.cut_in import CUT_IN_SPAN_NAME, CutInWatch
-from corral.watchers.last_speaker import LastSpeakerWatch
 
 __all__ = [
     "CUT_IN_SPAN_NAME",
@@ -15,5 +14,4 @@ __all__ = [
     "CallerAudioGate",
     "CallerSpeechTimer",
     "CutInWatch",
-    "LastSpeakerWatch",
 ]
