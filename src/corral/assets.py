@@ -27,7 +27,7 @@ from pydantic import BaseModel, ConfigDict, ValidationError
 
 from corral.call_settings import CallSettings
 from corral.config import Settings
-from corral.environment import ToolsFile
+from corral.environment import parse_environment
 from corral.models import PrivateModels, add_private_models
 from corral.scenarios import ALL_PERSONAS, Suite
 
@@ -326,7 +326,7 @@ def _tools_file(reader: AssetReader, uri: str) -> bytes:
     """The tools file's bytes, checked here so a bad one stops the run before any call."""
     raw = reader.read(uri, "tools")
     try:
-        ToolsFile.model_validate(json.loads(raw))
+        parse_environment(raw)
     except (ValueError, ValidationError) as error:
         raise AssetsError(f"tools {uri} isn't a valid tools.json: {error}") from None
     return raw

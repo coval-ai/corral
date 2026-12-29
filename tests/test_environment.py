@@ -7,7 +7,13 @@ from typing import Any
 
 import pytest
 
-from corral.environment import JsonEnvironment, ToolsFile
+from corral.environment import (
+    BackendEnvironment,
+    BackendFile,
+    JsonEnvironment,
+    ToolsFile,
+    parse_environment,
+)
 
 SPEC: dict[str, Any] = {
     "tools": [
@@ -107,70 +113,152 @@ LIBRARY: dict[str, Any] = {
         {
             "name": "reserve_book",
             "description": "Reserve a book.",
-            "parameters": {"title": "string", "member": "string"},
-            "adds_row_to": "reservations",
+            "parameters": {"title": "string"},
             "fails_first_calls": 1,
             "failure": {"error": "busy"},
         }
     ],
     "responses": {"reserve_book": {"ok": True}},
-    "database": {"reservations": []},
-    "checks": [
-        {"name": "reserved", "table": "reservations", "where": {"title": "dune"}},
-        {"name": "tried_again", "tool": "reserve_book", "calls_at_least": 2},
-    ],
+    "checks": [{"name": "tried_again", "tool": "reserve_book", "calls_at_least": 2}],
 }
 
 
-async def test_a_tool_fails_its_first_calls_then_adds_a_row() -> None:
+async def test_a_tool_fails_its_first_calls_and_the_calls_are_counted() -> None:
     environment = JsonEnvironment(ToolsFile.model_validate(LIBRARY))
     await environment.start(None)
     (reserve,) = environment.tools
-    assert await reserve.handler({"title": "Dune", "member": "Ana"}) == {"error": "busy"}
-    assert environment.check_results() == {"reserved": False, "tried_again": False}
-    assert await reserve.handler({"title": " DUNE  (1965)", "member": "Ana"}) == {"ok": True}
-    assert environment.check_results() == {"reserved": True, "tried_again": True}
-
-
-async def test_a_check_fails_on_more_rows_than_it_counts() -> None:
-    environment = JsonEnvironment(ToolsFile.model_validate(LIBRARY))
+    assert await reserve.handler({"title": "Dune"}) == {"error": "busy"}
+    assert environment.spans() == {"tool_calls": {"tool_calls.tried_again": 0.0}}
+    assert await reserve.handler({"title": "Dune"}) == {"ok": True}
+    assert environment.spans() == {"tool_calls": {"tool_calls.tried_again": 1.0}}
     await environment.start(None)
-    (reserve,) = environment.tools
-    for _ in range(3):
-        await reserve.handler({"title": "Dune", "member": "Ana"})
-    assert environment.check_results() == {"reserved": False, "tried_again": True}
-
-
-async def test_each_call_starts_from_the_databases_own_rows() -> None:
-    held = {**LIBRARY, "database": {"reservations": [{"title": "Dune", "member": "Bo"}]}}
-    environment = JsonEnvironment(ToolsFile.model_validate(held))
-    await environment.start(None)
-    assert environment.check_results()["reserved"]
-    for _ in range(2):
-        await environment.tools[0].handler({"title": "Dune", "member": "Ana"})
-    assert not environment.check_results()["reserved"]
-    await environment.start(None)
-    assert environment.check_results() == {"reserved": True, "tried_again": False}
+    assert environment.spans() == {"tool_calls": {"tool_calls.tried_again": 0.0}}
 
 
 @pytest.mark.parametrize(
     ("change", "problem"),
     [
-        ({"database": {}}, "adds rows to a table the database doesn't have"),
-        ({"checks": [{"name": "a", "table": "loans"}]}, "reads a table the database doesn't have"),
         ({"checks": [{"name": "a", "tool": "renew"}]}, "counts calls of a tool that doesn't exist"),
-        ({"checks": [{"name": "a"}]}, "needs a table or a tool"),
         ({"checks": [LIBRARY["checks"][0], LIBRARY["checks"][0]]}, "two checks share a name"),
     ],
 )
-def test_a_tools_file_with_a_database_names_only_what_it_has(
-    change: dict[str, Any], problem: str
-) -> None:
+def test_a_check_counts_calls_of_a_tool_the_file_has(change: dict[str, Any], problem: str) -> None:
     with pytest.raises(ValueError, match=problem):
-        ToolsFile.model_validate({**LIBRARY, "checks": [], **change})
+        ToolsFile.model_validate({**LIBRARY, **change})
 
 
 def test_a_tool_that_fails_first_needs_a_failure_to_answer() -> None:
     silent = {key: value for key, value in LIBRARY["tools"][0].items() if key != "failure"}
     with pytest.raises(ValueError, match="needs a failure to answer"):
         ToolsFile.model_validate({**LIBRARY, "tools": [silent]})
+
+
+DESK: dict[str, Any] = {
+    "backend": "callbacks",
+    "data": {
+        "callbacks": [
+            {"reference": "R-1", "name": "Bo Lind", "reason": "invoice", "time_window": "morning"}
+        ],
+        "references": ["R-2"],
+    },
+    "end_state": {
+        "callbacks": [
+            {"reference": "R-1", "name": "Bo Lind", "reason": "invoice", "time_window": "morning"},
+            {
+                "reference": "R-2",
+                "name": {"contains": "ruiz"},
+                "reason": {"any": True},
+                "time_window": "evening",
+            },
+        ]
+    },
+    "faults": {"request_callback": {"fails_first_calls": 1, "failure": {"error": "busy"}}},
+    "checks": [{"name": "tried_again", "tool": "request_callback", "calls_at_least": 2}],
+}
+ANA = {"name": "Ana Ruiz", "reason": "a late parcel", "time_window": "evening"}
+
+
+def _tool(environment: BackendEnvironment, name: str) -> Any:
+    return next(tool.handler for tool in environment.tools if tool.schema.name == name)
+
+
+async def test_a_backend_call_is_scored_on_the_rows_it_ends_with() -> None:
+    environment = parse_environment(json.dumps(DESK).encode())
+    assert isinstance(environment, BackendEnvironment)
+    await environment.start(None)
+    assert await _tool(environment, "request_callback")(ANA) == {"error": "busy"}
+    assert environment.spans()["end_state"] == {
+        "end_state.matches": 0.0,
+        "end_state.rows_missing": 1.0,
+        "end_state.rows_unexpected": 0.0,
+    }
+    assert await _tool(environment, "request_callback")(ANA) == {"saved": True, "reference": "R-2"}
+    assert environment.spans() == {
+        "tool_calls": {"tool_calls.tried_again": 1.0},
+        "end_state": {
+            "end_state.matches": 1.0,
+            "end_state.rows_missing": 0.0,
+            "end_state.rows_unexpected": 0.0,
+        },
+    }
+
+
+async def test_a_change_nobody_asked_for_counts_against_the_call() -> None:
+    environment = BackendEnvironment(BackendFile.model_validate({**DESK, "faults": {}}))
+    await environment.start(None)
+    await _tool(environment, "request_callback")(ANA)
+    await _tool(environment, "cancel_callback")({"reference": "R-1"})
+    assert environment.spans()["end_state"] == {
+        "end_state.matches": 0.0,
+        "end_state.rows_missing": 1.0,
+        "end_state.rows_unexpected": 0.0,
+    }
+
+
+async def test_every_call_starts_from_the_files_own_rows() -> None:
+    environment = BackendEnvironment(BackendFile.model_validate({**DESK, "faults": {}}))
+    await environment.start(None)
+    await _tool(environment, "request_callback")(ANA)
+    await environment.start(None)
+    found = await _tool(environment, "find_callbacks")({"name": "ruiz"})
+    assert found == {"callbacks": []}
+    assert environment.spans()["tool_calls"] == {"tool_calls.tried_again": 0.0}
+
+
+async def test_a_test_case_brings_its_own_rows_and_end_state() -> None:
+    empty = {"data": {"references": ["R-9"]}, "end_state": {"callbacks": []}}
+    environment = BackendEnvironment(
+        BackendFile.model_validate({**DESK, "faults": {}, "test_cases": {"empty": empty}})
+    )
+    await environment.start("empty")
+    assert environment.spans()["end_state"]["end_state.matches"] == 1.0
+    assert await _tool(environment, "request_callback")(ANA) == {"saved": True, "reference": "R-9"}
+    assert environment.spans()["end_state"]["end_state.rows_unexpected"] == 1.0
+    with pytest.raises(ValueError, match="no test case 'other'"):
+        await environment.start("other")
+
+
+async def test_a_backend_file_sends_only_numbers() -> None:
+    environment = BackendEnvironment(BackendFile.model_validate(DESK))
+    await environment.start(None)
+    await _tool(environment, "request_callback")(ANA)
+    await _tool(environment, "request_callback")(ANA)
+    for values in environment.spans().values():
+        assert all(isinstance(value, float) for value in values.values())
+
+
+@pytest.mark.parametrize(
+    ("change", "problem"),
+    [
+        ({"backend": "library"}, "no backend 'library'"),
+        ({"faults": {"renew": DESK["faults"]["request_callback"]}}, "faults are for tools"),
+        ({"checks": [{"name": "a", "tool": "renew"}]}, "counts calls of a tool that doesn't exist"),
+        ({"data": {"loans": []}}, "loans"),
+        ({"test_cases": {"a": {"data": {"loans": []}}}}, "loans"),
+    ],
+)
+def test_a_backend_file_names_only_what_its_backend_has(
+    change: dict[str, Any], problem: str
+) -> None:
+    with pytest.raises(ValueError, match=problem):
+        BackendFile.model_validate({**DESK, **change})

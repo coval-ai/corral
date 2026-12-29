@@ -10,18 +10,19 @@ see Pipecat; the pipeline wraps them, times them and turns an exception into the
 reads.
 
 ``JsonEnvironment`` is the simplest one: canned answers from a ``tools.json``. A tool answers
-the same thing however it's called, and a test case swaps in different answers. The file can
-also give the call a small database: tables of rows that start fresh on every call, tools that
-add a row, tools that fail their first calls, and checks on what the tables hold at the end.
-Answers that depend on the arguments are where a scenario in this package writes its own in
-a ``tools.py``.
+the same thing however it's called, and a test case swaps in different answers.
+
+``BackendEnvironment`` is for answers that depend on what the agent did: its ``tools.json``
+names a backend from ``corral.backends`` and gives it the rows it starts the call with. The
+file can also state the rows the call has to end with; see ``corral.end_state``.
+
+A scenario in this package can instead write its own backend in a ``tools.py``.
 """
 
 from __future__ import annotations
 
 import copy
 import json
-import re
 from collections import Counter
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
@@ -31,9 +32,13 @@ from typing import Any, Protocol
 from pipecat.adapters.llm.schemas.function_schema import FunctionSchema
 from pydantic import Field, model_validator
 
+from corral.backends import BACKENDS
+from corral.end_state import END_STATE, Tables, compare
 from corral.models import JsonModel
 
 Handler = Callable[[dict[str, Any]], Awaitable[Any]]
+
+TOOL_CALLS = "tool_calls"
 
 
 @dataclass(frozen=True)
@@ -64,9 +69,8 @@ class ToolSpec(JsonModel):
     ``ends_call`` marks the tool whose answer finishes the call: once it has returned and
     the agent has said its next line, the caller is asked to hang up.
 
-    ``adds_row_to`` names a table in the file's ``database``: each call that succeeds adds its
-    arguments there as one row. ``fails_first_calls`` makes that many calls answer ``failure``
-    and change nothing, before the tool starts to work.
+    ``fails_first_calls`` makes that many calls answer ``failure``, before the tool starts
+    to work.
     """
 
     name: str
@@ -74,7 +78,6 @@ class ToolSpec(JsonModel):
     parameters: dict[str, str] = Field(default_factory=dict)
     character_error_rate: dict[str, str | dict[str, str]] = Field(default_factory=dict)
     ends_call: bool = False
-    adds_row_to: str | None = None
     fails_first_calls: int = Field(default=0, ge=0)
     failure: dict[str, Any] | None = None
 
@@ -111,39 +114,45 @@ class ToolSpec(JsonModel):
 
 
 class Check(JsonModel):
-    """One thing that has to be true when the call ends, named for its score.
+    """The agent called ``tool`` at least ``calls_at_least`` times, failed calls included.
 
-    With ``table``: exactly ``count`` of its rows hold every value in ``where``. A row holds a
-    value when its own contains it, whatever the case and spacing, so "afternoon" is held by
-    "Afternoon, any day". With ``tool``: the agent called it at least ``calls_at_least`` times,
-    failed calls included.
+    For what the rows a call leaves behind can't show, like a second try after a failure.
     """
 
     name: str
-    table: str | None = None
-    where: dict[str, str] = Field(default_factory=dict)
-    count: int = Field(default=1, ge=0)
-    tool: str | None = None
+    tool: str
     calls_at_least: int = Field(default=1, ge=1)
 
-    @model_validator(mode="after")
-    def _checks_a_table_or_a_tool(self) -> Check:
-        if (self.table is None) == (self.tool is None):
-            raise ValueError(f"check {self.name!r} needs a table or a tool, not both")
-        return self
+
+def _checks_known_tools(checks: list[Check], tools: set[str]) -> None:
+    if len({check.name for check in checks}) != len(checks):
+        raise ValueError("two checks share a name")
+    for check in checks:
+        if check.tool not in tools:
+            raise ValueError(f"check {check.name!r} counts calls of a tool that doesn't exist")
+
+
+def _counted(
+    name: str, handler: Handler, calls: Counter[str], fails_first_calls: int, failure: object
+) -> Handler:
+    async def counted(arguments: dict[str, Any]) -> object:
+        calls[name] += 1
+        if calls[name] <= fails_first_calls:
+            return failure
+        return await handler(arguments)
+
+    return counted
 
 
 class ToolsFile(JsonModel):
     """The schemas once, each tool's default response, and per test case only what's different.
 
-    ``database`` is each table's rows at the start of a call, and ``checks`` what has to be true
-    of the tables and the tool calls at its end.
+    ``checks`` count the calls the agent made of a tool.
     """
 
     tools: list[ToolSpec] = Field(min_length=1)
     responses: dict[str, Any]
     test_cases: dict[str, dict[str, Any]] = Field(default_factory=dict)
-    database: dict[str, list[dict[str, Any]]] = Field(default_factory=dict)
     checks: list[Check] = Field(default_factory=list)
 
     def known_test_cases(self) -> set[str]:
@@ -167,28 +176,17 @@ class ToolsFile(JsonModel):
         return self
 
     @model_validator(mode="after")
-    def _tables_and_checks_exist(self) -> ToolsFile:
-        names = {tool.name for tool in self.tools}
-        for tool in self.tools:
-            if tool.adds_row_to is not None and tool.adds_row_to not in self.database:
-                raise ValueError(f"{tool.name} adds rows to a table the database doesn't have")
-        if len({check.name for check in self.checks}) != len(self.checks):
-            raise ValueError("two checks share a name")
-        for check in self.checks:
-            if check.table is not None and check.table not in self.database:
-                raise ValueError(f"check {check.name!r} reads a table the database doesn't have")
-            if check.tool is not None and check.tool not in names:
-                raise ValueError(f"check {check.name!r} counts calls of a tool that doesn't exist")
+    def _checks_exist(self) -> ToolsFile:
+        _checks_known_tools(self.checks, {tool.name for tool in self.tools})
         return self
 
 
 class JsonEnvironment:
-    """Canned answers from a ``tools.json``, swapped per test case, and its database if any."""
+    """Canned answers from a ``tools.json``, swapped per test case."""
 
     def __init__(self, spec: ToolsFile) -> None:
         self._spec = spec
         self._responses: dict[str, Any] = {}
-        self._rows: dict[str, list[dict[str, Any]]] = {}
         self._calls: Counter[str] = Counter()
         self.tools = self._tools(None)
 
@@ -207,27 +205,15 @@ class JsonEnvironment:
             raise ValueError(f"no test case {test_case!r} in tools.json; have {have}")
         overrides = self._spec.test_cases.get(test_case, {}) if test_case else {}
         self._responses = {**self._spec.responses, **overrides}
-        self._rows = copy.deepcopy(self._spec.database)
         self._calls = Counter()
         self.tools = self._tools(test_case)
 
     async def finish(self) -> None:
         self._responses = {}
 
-    def check_results(self) -> dict[str, bool]:
-        """Each check by name and whether it holds now; read it before ``finish``."""
-        return {check.name: self._holds(check) for check in self._spec.checks}
-
-    def _holds(self, check: Check) -> bool:
-        if check.tool is not None:
-            return self._calls[check.tool] >= check.calls_at_least
-        rows = self._rows.get(check.table or "", [])
-        matching = [
-            row
-            for row in rows
-            if all(_plain(value) in _plain(row.get(key, "")) for key, value in check.where.items())
-        ]
-        return len(matching) == check.count
+    def spans(self) -> dict[str, dict[str, float]]:
+        """What the call has to show for itself so far, by span; read it before ``finish``."""
+        return _tool_calls(self._spec.checks, self._calls)
 
     def _tools(self, test_case: str | None) -> list[Tool]:
         return [
@@ -241,17 +227,131 @@ class JsonEnvironment:
         ]
 
     def _answer(self, tool: ToolSpec) -> Handler:
-        async def handler(arguments: dict[str, Any]) -> object:
-            self._calls[tool.name] += 1
-            if self._calls[tool.name] <= tool.fails_first_calls:
-                return tool.failure
-            if tool.adds_row_to is not None:
-                self._rows[tool.adds_row_to].append(dict(arguments))
+        async def handler(_arguments: dict[str, Any]) -> object:
             return self._responses[tool.name]
 
-        return handler
+        return _counted(tool.name, handler, self._calls, tool.fails_first_calls, tool.failure)
 
 
-def _plain(value: object) -> str:
-    """Lower case with single spaces, so a check doesn't turn on case or spacing."""
-    return re.sub(r"\s+", " ", str(value)).strip().lower()
+def _tool_calls(checks: list[Check], calls: Counter[str]) -> dict[str, dict[str, float]]:
+    held = {
+        f"{TOOL_CALLS}.{check.name}": float(calls[check.tool] >= check.calls_at_least)
+        for check in checks
+    }
+    return {TOOL_CALLS: held} if held else {}
+
+
+class Fault(JsonModel):
+    """A backend tool's first ``fails_first_calls`` calls answer ``failure`` and do nothing."""
+
+    fails_first_calls: int = Field(ge=1)
+    failure: dict[str, Any]
+
+
+class BackendCase(JsonModel):
+    """What one test case starts with and has to end with, in place of the file's own."""
+
+    data: dict[str, Any] | None = None
+    end_state: Tables | None = None
+
+
+class BackendFile(JsonModel):
+    """A ``tools.json`` that names a backend, and the rows it starts and has to end with.
+
+    ``data`` is what the backend holds when a call starts, in the backend's own shape.
+    ``end_state`` is the rows each table has to hold when the call ends. ``faults`` make a
+    tool fail its first calls, and ``checks`` count the calls the agent made of a tool.
+    """
+
+    backend: str
+    data: dict[str, Any] = Field(default_factory=dict)
+    end_state: Tables | None = None
+    faults: dict[str, Fault] = Field(default_factory=dict)
+    checks: list[Check] = Field(default_factory=list)
+    test_cases: dict[str, BackendCase] = Field(default_factory=dict)
+
+    def seed(self, test_case: str | None) -> tuple[dict[str, Any], Tables | None]:
+        """The data and end state for this test case, or the file's own."""
+        case = self.test_cases.get(test_case) if test_case else None
+        data = self.data if case is None or case.data is None else case.data
+        end_state = self.end_state if case is None or case.end_state is None else case.end_state
+        return data, end_state
+
+    @model_validator(mode="after")
+    def _names_what_the_backend_has(self) -> BackendFile:
+        if self.backend not in BACKENDS:
+            raise ValueError(f"no backend {self.backend!r}; have {', '.join(sorted(BACKENDS))}")
+        build = BACKENDS[self.backend]
+        tools = {tool.name for tool in build(self.data).tools()}
+        for case in self.test_cases.values():
+            if case.data is not None:
+                build(case.data)
+        if unknown := set(self.faults) - tools:
+            raise ValueError(f"faults are for tools that don't exist: {sorted(unknown)}")
+        _checks_known_tools(self.checks, tools)
+        return self
+
+
+class BackendEnvironment:
+    """A backend from ``corral.backends``, seeded for each call from its ``tools.json``."""
+
+    def __init__(self, spec: BackendFile) -> None:
+        self._spec = spec
+        self._calls: Counter[str] = Counter()
+        self._seed(None)
+
+    async def start(self, test_case: str | None) -> None:
+        if test_case is not None and test_case not in self._spec.test_cases:
+            have = ", ".join(sorted(self._spec.test_cases)) or "none"
+            raise ValueError(f"no test case {test_case!r} in tools.json; have {have}")
+        self._seed(test_case)
+
+    async def finish(self) -> None:
+        self._seed(None)
+
+    def spans(self) -> dict[str, dict[str, float]]:
+        """What the call has to show for itself so far, by span; read it before ``finish``."""
+        spans = _tool_calls(self._spec.checks, self._calls)
+        if self._expected is not None:
+            found = compare(self._expected, self._started_with, self._backend.tables())
+            spans[END_STATE] = found.values()
+        return spans
+
+    def _seed(self, test_case: str | None) -> None:
+        data, self._expected = self._spec.seed(test_case)
+        self._backend = BACKENDS[self._spec.backend](data)
+        self._started_with = copy.deepcopy(self._backend.tables())
+        self._calls = Counter()
+        self.tools = [
+            Tool(
+                FunctionSchema(
+                    name=tool.name,
+                    description=tool.description,
+                    properties=tool.parameters,
+                    required=list(tool.parameters),
+                ),
+                self._answer(tool.name, tool.handler),
+            )
+            for tool in self._backend.tools()
+        ]
+
+    def _answer(self, name: str, act: Callable[[dict[str, Any]], Any]) -> Handler:
+        async def handler(arguments: dict[str, Any]) -> object:
+            return act(arguments)
+
+        fault = self._spec.faults.get(name)
+        return _counted(
+            name,
+            handler,
+            self._calls,
+            fault.fails_first_calls if fault else 0,
+            fault.failure if fault else None,
+        )
+
+
+def parse_environment(raw: bytes) -> JsonEnvironment | BackendEnvironment:
+    """The backend a ``tools.json`` describes: the one it names, or its own canned answers."""
+    spec = json.loads(raw)
+    if isinstance(spec, dict) and "backend" in spec:
+        return BackendEnvironment(BackendFile.model_validate(spec))
+    return JsonEnvironment(ToolsFile.model_validate(spec))

@@ -26,7 +26,7 @@ from pipecat.turns.user_turn_strategies import ExternalUserTurnStrategies
 from corral import pipeline
 from corral.agent import load_asset_agent, load_cascade_agent, load_native_agent
 from corral.config import Settings
-from corral.environment import JsonEnvironment, Tool, ToolsFile
+from corral.environment import BackendEnvironment, BackendFile, JsonEnvironment, Tool, ToolsFile
 from corral.models import CascadeServices, NativeService
 from corral.pipeline import (
     ToolCall,
@@ -266,22 +266,22 @@ async def test_a_finished_call_sends_each_checked_arguments_character_error_rate
     assert rates.attributes["agent"] == call.observer._attributes["agent"]
 
 
-async def test_a_finished_call_sends_whether_each_check_held() -> None:
-    spec = ToolsFile(
-        tools=[
-            {
-                "name": "reserve_book",
-                "description": "Reserve a book.",
-                "parameters": {"title": "string"},
-                "adds_row_to": "reservations",
-            }
-        ],
-        responses={"reserve_book": {"ok": True}},
-        database={"reservations": []},
-        checks=[
-            {"name": "reserved", "table": "reservations", "where": {"title": "dune"}},
-            {"name": "tried_again", "tool": "reserve_book", "calls_at_least": 2},
-        ],
+async def test_a_finished_call_sends_what_its_backend_found() -> None:
+    spec = BackendFile.model_validate(
+        {
+            "backend": "callbacks",
+            "end_state": {
+                "callbacks": [
+                    {
+                        "reference": {"any": True},
+                        "name": "Ana Ruiz",
+                        "reason": {"any": True},
+                        "time_window": "evening",
+                    }
+                ]
+            },
+            "checks": [{"name": "tried_again", "tool": "request_callback", "calls_at_least": 2}],
+        }
     )
     exporter = InMemorySpanExporter()
     provider = TracerProvider()
@@ -289,7 +289,7 @@ async def test_a_finished_call_sends_whether_each_check_held() -> None:
     llm = LLMService()
     with (
         patch.object(pipeline, "resolve", return_value=_cascade(llm)),
-        patch.object(pipeline, "load_environment", return_value=JsonEnvironment(spec)),
+        patch.object(pipeline, "load_environment", return_value=BackendEnvironment(spec)),
     ):
         call = await build_call(
             load_cascade_agent("default", *REFERENCE),
@@ -297,15 +297,14 @@ async def test_a_finished_call_sends_whether_each_check_held() -> None:
             SETTINGS,
             tracer=provider.get_tracer(__name__),
         )
-    await cast(Any, llm._functions["reserve_book"]).handler(_params({"title": "Dune"}, []))
+    asked = {"name": "Ana Ruiz", "reason": "a late parcel", "time_window": "evening"}
+    await cast(Any, llm._functions["request_callback"]).handler(_params(asked, []))
     await call.worker._call_event_handler("on_pipeline_finished", None)
     await call.worker.cleanup()
-    (task,) = [s for s in exporter.get_finished_spans() if s.name == "task"]
-    assert task.attributes is not None
-    assert task.attributes["check.reserved"] == 1.0
-    assert task.attributes["check.tried_again"] == 0.0
-    assert task.attributes["task.passed"] == 0.0
-    assert task.attributes["agent"] == call.observer._attributes["agent"]
+    spans = {span.name: span.attributes or {} for span in exporter.get_finished_spans()}
+    assert spans["end_state"]["end_state.matches"] == 1.0
+    assert spans["tool_calls"]["tool_calls.tried_again"] == 0.0
+    assert spans["end_state"]["agent"] == call.observer._attributes["agent"]
 
 
 async def test_a_finished_call_sends_a_span_from_start_to_finish() -> None:
