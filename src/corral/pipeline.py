@@ -53,7 +53,7 @@ from corral.config import (
     VAD_STOP_SECS,
     Settings,
 )
-from corral.environment import JsonEnvironment, Tool
+from corral.environment import BackendEnvironment, JsonEnvironment, Tool, parse_environment
 from corral.models import CascadeServices, NativeService, resolve
 from corral.observer import TurnLatencyObserver, models_by_modality
 from corral.scenarios import load_call_settings, load_environment, scenario_names
@@ -220,7 +220,7 @@ async def build_call(
     if caller_audio is not None and not isinstance(services, NativeService):
         raise ValueError(f"{agent.scenario}'s caller_audio is for a native model, not a cascade")
     environment = (
-        JsonEnvironment.parse(agent.tools_file)
+        parse_environment(agent.tools_file)
         if agent.tools_file is not None
         else load_environment(agent.scenario)
     )
@@ -330,8 +330,13 @@ async def build_call(
     async def _finish(_worker: PipelineWorker, _frame: Frame) -> None:
         if transcript is not None:
             transcript.finish()
+        reports = isinstance(environment, JsonEnvironment | BackendEnvironment)
+        spans = environment.spans() if reports else {}
         if environment is not None:
             await environment.finish()
+        if tracer is not None:
+            for name, found in spans.items():
+                tracer.start_span(name, attributes={**tags, **found}).end()
         if tracer is not None and expected:
             values: dict[str, float | str] = {**call.character_error_rates(), **call.shown_values()}
             tracer.start_span(CHARACTER_ERROR_RATE, attributes={**tags, **values}).end()

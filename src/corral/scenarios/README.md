@@ -22,8 +22,75 @@ and which caller conditions make agents mishear.
 same thing however it's called, and a test case swaps in different answers.
 Every call gets its own fake backend from it, so calls can't see each other.
 
-When you need answers that depend on the arguments, or state that changes
-after a write, a scenario in this directory can ship a `tools.py` instead. It
+A tool can fail before it works: `"fails_first_calls": 1` with a `"failure"` to
+answer makes its first call answer the failure. And `tools.json` can count the
+calls the agent made of a tool:
+
+```json
+"checks": [{"name": "tried_again", "tool": "reserve_book", "calls_at_least": 2}]
+```
+
+When the call ends each check goes to Coval on a span named `tool_calls`, as
+`tool_calls.<name>`, 1 when the agent called the tool that often and 0 when it
+didn't. Failed calls count.
+
+## A backend
+
+When the answers depend on what the agent did, `tools.json` names a backend
+instead of listing tools. A backend is a small working system in
+`corral/backends`: it has its own tools and rules, and it starts each call
+holding only the rows the file gives it.
+
+```json
+{
+  "backend": "callbacks",
+  "data": {
+    "callbacks": [
+      {"reference": "R-1", "name": "Bo Lind", "reason": "invoice", "time_window": "morning"}
+    ],
+    "references": ["R-2"]
+  },
+  "end_state": {
+    "callbacks": [
+      {"reference": "R-1", "name": "Bo Lind", "reason": "invoice", "time_window": "morning"},
+      {"reference": "R-2", "name": {"contains": "ruiz"}, "reason": {"any": true}, "time_window": "evening"}
+    ]
+  },
+  "faults": {
+    "request_callback": {"fails_first_calls": 1, "failure": {"error": "The desk is busy."}}
+  },
+  "checks": [{"name": "tried_again", "tool": "request_callback", "calls_at_least": 2}]
+}
+```
+
+- `data` is what the backend holds when a call starts, in the backend's own
+  shape. Every call starts from it again.
+- `end_state` is the rows each table has to hold when the call ends. Every
+  stated row needs a row of its own, and the table can't hold any other. A
+  table you leave out has to be as it started, so a change nobody asked for
+  counts against the call.
+- A stated field is compared whole, whatever the case and spacing. Where the
+  agent writes free text, use `{"contains": "..."}` or `{"any": true}`.
+- `faults` make a tool's first calls answer a failure and do nothing.
+- `test_cases` can give a case its own `data` and `end_state`.
+
+When the call ends the comparison goes to Coval on a span named `end_state`:
+`end_state.matches` is 1 when the tables are the stated ones, and
+`end_state.rows_missing` and `end_state.rows_unexpected` count how far off they
+are. A changed row is one of each. This span carries only these numbers, never
+the stated rows. Each tool call's arguments and result still go to Coval with
+the rest of the call, as they do for every scenario. Read the numbers with
+custom trace metrics in `coval.json`.
+
+`callbacks` is a callback desk. `request_callback` saves a request for the
+morning, the afternoon or the evening, and won't save a second one for the same
+caller. `find_callbacks` finds a caller's requests and `cancel_callback` removes
+one by its reference. `references` are the codes it hands out next.
+
+To add a backend, write its rules in `corral/backends` and list it in
+`BACKENDS`. Keep rows and names out of it: they belong to the scenario.
+
+A scenario in this directory can also ship its own backend in a `tools.py`. It
 has one function, `environment()`, that returns the backend for one call: a
 list of tools, `start(test_case)` to seed it, `finish()` to clean up. Handlers
 take the arguments as a dict and return the result. They never see Pipecat.

@@ -27,7 +27,7 @@ from typing import Any
 from pydantic import Field, model_validator
 
 from corral.call_settings import CALL_FILE, CallSettings
-from corral.environment import Environment, JsonEnvironment
+from corral.environment import Environment, parse_environment
 from corral.models import JsonModel
 
 PROMPT_FILE = "system-prompt.txt"
@@ -178,7 +178,7 @@ def load_environment(scenario: Scenario) -> Environment | None:
         environment: Environment = module.environment()
         return environment
     tools = folder.joinpath(TOOLS_JSON)
-    return JsonEnvironment.parse(tools.read_bytes()) if tools.is_file() else None
+    return parse_environment(tools.read_bytes()) if tools.is_file() else None
 
 
 def load_call_settings(scenario: Scenario) -> CallSettings | None:
