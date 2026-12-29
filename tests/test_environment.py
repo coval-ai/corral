@@ -200,7 +200,25 @@ async def test_a_backend_call_is_scored_on_the_rows_it_ends_with() -> None:
             "end_state.rows_missing": 0.0,
             "end_state.rows_unexpected": 0.0,
         },
+        "task": {"task.passed": 1.0},
     }
+
+
+async def test_a_call_passes_only_when_its_rows_and_every_check_do() -> None:
+    environment = BackendEnvironment(BackendFile.model_validate({**DESK, "faults": {}}))
+    await environment.start(None)
+    assert environment.spans()["task"] == {"task.passed": 0.0}
+    await _tool(environment, "request_callback")(ANA)
+    assert environment.spans()["end_state"]["end_state.matches"] == 1.0
+    assert environment.spans()["task"] == {"task.passed": 0.0}
+    await _tool(environment, "find_callbacks")({"name": "ruiz"})
+    assert environment.spans()["task"] == {"task.passed": 0.0}
+
+
+def test_a_backend_file_with_nothing_to_check_sends_no_verdict() -> None:
+    plain = {key: value for key, value in DESK.items() if key not in ("end_state", "checks")}
+    environment = BackendEnvironment(BackendFile.model_validate(plain))
+    assert "task" not in environment.spans()
 
 
 async def test_a_change_nobody_asked_for_counts_against_the_call() -> None:
