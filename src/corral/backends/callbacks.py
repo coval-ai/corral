@@ -31,6 +31,7 @@ class Callbacks:
         seed = CallbackData.model_validate(data)
         self._callbacks = copy.deepcopy(seed.callbacks)
         self._references = list(seed.references)
+        self._made_up = 0
 
     def tables(self) -> Tables:
         return {"callbacks": self._callbacks}
@@ -73,9 +74,7 @@ class Callbacks:
                     "error": "This caller already has a callback request.",
                     "reference": row.get("reference"),
                 }
-        reference = (
-            self._references.pop(0) if self._references else f"CB-{len(self._callbacks) + 1:04d}"
-        )
+        reference = self._references.pop(0) if self._references else self._next_reference()
         self._callbacks.append(
             {
                 "reference": reference,
@@ -85,6 +84,13 @@ class Callbacks:
             }
         )
         return {"saved": True, "reference": reference}
+
+    def _next_reference(self) -> str:
+        taken = {plain(row.get("reference", "")) for row in self._callbacks}
+        while True:
+            self._made_up += 1
+            if plain(reference := f"CB-{self._made_up:04d}") not in taken:
+                return reference
 
     def _find(self, arguments: dict[str, Any]) -> dict[str, Any]:
         name = plain(arguments.get("name", ""))

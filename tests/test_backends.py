@@ -63,3 +63,12 @@ def test_a_backend_does_not_change_the_rows_it_was_given() -> None:
     desk = Callbacks(given)
     _call(desk, "cancel_callback", {"reference": "R-1"})
     assert len(given["callbacks"]) == 1
+
+
+def test_a_reference_is_never_handed_out_twice() -> None:
+    desk = Callbacks({})
+    first = _call(desk, "request_callback", ANA)["reference"]
+    second = _call(desk, "request_callback", {**ANA, "name": "Bo Lind"})["reference"]
+    _call(desk, "cancel_callback", {"reference": first})
+    third = _call(desk, "request_callback", {**ANA, "name": "Cy Wren"})["reference"]
+    assert len({first, second, third}) == 3

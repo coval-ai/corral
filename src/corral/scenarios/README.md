@@ -77,8 +77,10 @@ holding only the rows the file gives it.
 When the call ends the comparison goes to Coval on a span named `end_state`:
 `end_state.matches` is 1 when the tables are the stated ones, and
 `end_state.rows_missing` and `end_state.rows_unexpected` count how far off they
-are. A changed row is one of each. Only these numbers are sent, never the rows.
-Read them with custom trace metrics in `coval.json`.
+are. A changed row is one of each. This span carries only these numbers, never
+the stated rows. Each tool call's arguments and result still go to Coval with
+the rest of the call, as they do for every scenario. Read the numbers with
+custom trace metrics in `coval.json`.
 
 `callbacks` is a callback desk. `request_callback` saves a request for the
 morning, the afternoon or the evening, and won't save a second one for the same

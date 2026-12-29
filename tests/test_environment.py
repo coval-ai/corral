@@ -255,6 +255,8 @@ async def test_a_backend_file_sends_only_numbers() -> None:
         ({"checks": [{"name": "a", "tool": "renew"}]}, "counts calls of a tool that doesn't exist"),
         ({"data": {"loans": []}}, "loans"),
         ({"test_cases": {"a": {"data": {"loans": []}}}}, "loans"),
+        ({"end_state": {"callback": []}}, "end_state has tables that don't exist"),
+        ({"test_cases": {"a": {"end_state": {"loans": []}}}}, "end_state has tables"),
     ],
 )
 def test_a_backend_file_names_only_what_its_backend_has(
@@ -262,3 +264,16 @@ def test_a_backend_file_names_only_what_its_backend_has(
 ) -> None:
     with pytest.raises(ValueError, match=problem):
         BackendFile.model_validate({**DESK, **change})
+
+
+def test_a_bad_backend_file_is_named_by_field_without_its_rows() -> None:
+    held = {**DESK, "data": {"callbacks": {"name": "Bo Lind"}}}
+    with pytest.raises(ValueError, match="callbacks: list_type") as caught:
+        BackendFile.model_validate(held)
+    assert "Bo Lind" not in str(caught.value)
+
+
+def test_a_tool_that_ends_the_call_cannot_fail_first() -> None:
+    last = {**LIBRARY["tools"][0], "ends_call": True}
+    with pytest.raises(ValueError, match="ends the call"):
+        ToolsFile.model_validate({**LIBRARY, "tools": [last]})

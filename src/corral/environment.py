@@ -30,9 +30,9 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from pipecat.adapters.llm.schemas.function_schema import FunctionSchema
-from pydantic import Field, model_validator
+from pydantic import Field, ValidationError, model_validator
 
-from corral.backends import BACKENDS
+from corral.backends import BACKENDS, Backend
 from corral.end_state import END_STATE, Tables, compare
 from corral.models import JsonModel
 
@@ -102,6 +102,8 @@ class ToolSpec(JsonModel):
             raise ValueError(f"{self.name} checks arguments it doesn't take: {sorted(unknown)}")
         if self.fails_first_calls and self.failure is None:
             raise ValueError(f"{self.name} fails its first calls, so it needs a failure to answer")
+        if self.fails_first_calls and self.ends_call:
+            raise ValueError(f"{self.name} ends the call, so its first call can't be a failure")
         return self
 
     def function_schema(self) -> FunctionSchema:
@@ -281,15 +283,30 @@ class BackendFile(JsonModel):
     def _names_what_the_backend_has(self) -> BackendFile:
         if self.backend not in BACKENDS:
             raise ValueError(f"no backend {self.backend!r}; have {', '.join(sorted(BACKENDS))}")
-        build = BACKENDS[self.backend]
-        tools = {tool.name for tool in build(self.data).tools()}
-        for case in self.test_cases.values():
-            if case.data is not None:
-                build(case.data)
+        tools = {tool.name for tool in self._built(self.data).tools()}
+        for key in (None, *self.test_cases):
+            data, end_state = self.seed(key)
+            if unknown := set(end_state or {}) - set(self._built(data).tables()):
+                raise ValueError(f"end_state has tables that don't exist: {sorted(unknown)}")
         if unknown := set(self.faults) - tools:
             raise ValueError(f"faults are for tools that don't exist: {sorted(unknown)}")
         _checks_known_tools(self.checks, tools)
         return self
+
+    def _built(self, data: dict[str, Any]) -> Backend:
+        try:
+            return BACKENDS[self.backend](data)
+        except ValidationError as error:
+            raise ValueError(f"data isn't what {self.backend} takes: {problems(error)}") from None
+
+
+def problems(error: ValidationError) -> str:
+    """What's wrong by field, without the file's contents, which are private."""
+    return "; ".join(
+        f"{'.'.join(map(str, e['loc'])) or 'file'}: "
+        f"{e['msg'] if e['type'] == 'value_error' else e['type']}"
+        for e in error.errors(include_input=False, include_url=False)
+    )
 
 
 class BackendEnvironment:
