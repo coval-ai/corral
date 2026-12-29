@@ -366,13 +366,10 @@ async def run_until_hangup(
     conversation. A relay failure is raised here too, once the pipeline is down.
     """
     silent = asyncio.Event()
-    went_silent: CallFailure | None = None
     over = over or asyncio.Event()
 
     @worker.event_handler("on_idle_timeout")
     async def _went_silent(_worker: PipelineWorker) -> None:
-        nonlocal went_silent
-        went_silent = CallFailure.WENT_SILENT
         silent.set()
 
     runner = WorkerRunner(handle_sigint=False)
@@ -400,8 +397,8 @@ async def run_until_hangup(
             await worker.cancel()
         if closing in done:
             await closing
-            return went_silent
-        return went_silent or CallFailure.AGENT_LEFT_MID_CALL
+            return CallFailure.WENT_SILENT if silent.is_set() else None
+        return CallFailure.WENT_SILENT if silent.is_set() else CallFailure.AGENT_LEFT_MID_CALL
     finally:
         # Reached on cancellation too: the pipeline has to come down with the handler,
         # or its provider connections stay open and shutdown hangs on them.
