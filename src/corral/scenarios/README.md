@@ -82,6 +82,10 @@ the stated rows. Each tool call's arguments and result still go to Coval with
 the rest of the call, as they do for every scenario. Read the numbers with
 custom trace metrics in `coval.json`.
 
+A third span, `task`, carries `task.passed`: 1 when the tables are the stated
+ones and every check held, 0 otherwise. A file with no `end_state` and no
+`checks` sends none.
+
 `callbacks` is a callback desk. `request_callback` saves a request for the
 morning, the afternoon or the evening, and won't save a second one for the same
 caller. `find_callbacks` finds a caller's requests and `cancel_callback` removes

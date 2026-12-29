@@ -304,6 +304,7 @@ async def test_a_finished_call_sends_what_its_backend_found() -> None:
     spans = {span.name: span.attributes or {} for span in exporter.get_finished_spans()}
     assert spans["end_state"]["end_state.matches"] == 1.0
     assert spans["tool_calls"]["tool_calls.tried_again"] == 0.0
+    assert spans["task"]["task.passed"] == 0.0
     assert spans["end_state"]["agent"] == call.observer._attributes["agent"]
 
 

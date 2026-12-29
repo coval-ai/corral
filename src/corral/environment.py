@@ -39,6 +39,7 @@ from corral.models import JsonModel
 Handler = Callable[[dict[str, Any]], Awaitable[Any]]
 
 TOOL_CALLS = "tool_calls"
+TASK = "task"
 
 
 @dataclass(frozen=True)
@@ -332,6 +333,11 @@ class BackendEnvironment:
         if self._expected is not None:
             found = compare(self._expected, self._started_with, self._backend.tables())
             spans[END_STATE] = found.values()
+        if spans:
+            results = [*spans.get(TOOL_CALLS, {}).values()]
+            if END_STATE in spans:
+                results.append(spans[END_STATE]["end_state.matches"])
+            spans[TASK] = {"task.passed": float(all(results))}
         return spans
 
     def _seed(self, test_case: str | None) -> None:
